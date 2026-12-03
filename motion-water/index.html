@@ -5,31 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0b2a3a">
+<meta name="theme-color" content="#0a1820">
 <title>물결 — 멀미 완화 물 시뮬레이터</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0b2a3a; overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #0a1820; overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
     color: #e8f4f8; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 18px; background: rgba(6, 24, 34, .82); text-align: center; padding: 24px; }
+    justify-content: center; gap: 18px; background: rgba(6, 20, 28, .78); text-align: center; padding: 24px; }
   #overlay h1 { margin: 0; font-size: 28px; font-weight: 700; }
   #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .85; font-size: 15px; }
   button { font: inherit; border: 0; border-radius: 999px; padding: 14px 28px; font-size: 17px;
     font-weight: 600; background: #4fc3e8; color: #04202c; cursor: pointer; }
   #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
-    width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35);
+    width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.4);
     color: #fff; font-size: 22px; display: none; }
   #panel { position: fixed; left: 12px; right: 12px; bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px));
-    background: rgba(4, 22, 32, .92); border-radius: 18px; padding: 16px 18px; display: none;
+    background: rgba(4, 18, 26, .93); border-radius: 18px; padding: 16px 18px; display: none;
     font-size: 15px; max-width: 420px; margin: 0 auto; }
   #panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
   #panel input[type=range] { flex: 1; }
   #panel .row { display: flex; gap: 8px; margin-top: 12px; }
   #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #1f4d63; color: #e8f4f8; }
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
-    font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000;
+    font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.8); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
 </style>
 </head>
@@ -39,16 +39,17 @@
 
 <div id="overlay">
   <h1>🌊 물결</h1>
-  <p>휴대폰의 가속도 센서로 차의 가속·감속·회전을 감지해서, 쟁반 위의 물이 실제처럼 출렁이는 모습을 보여줘요.
+  <p>휴대폰의 가속도 센서로 차의 가속·감속·회전을 감지해서, 수조 속 물이 실제처럼 출렁이는 모습을 보여줘요.
      눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰 멀미를 줄이는 데 도움을 주려는 앱이에요.</p>
-  <p style="font-size:13px;opacity:.65">화면 위쪽 = 차의 진행 방향. 휴대폰을 평소처럼 들고 보세요.</p>
+  <p style="font-size:13px;opacity:.65">화면 위쪽(수조 안쪽) = 차의 진행 방향. 화면을 톡 치면 물방울이 떨어져요.</p>
   <button id="start">시작하기</button>
 </div>
 
 <button id="gear" aria-label="설정">⚙︎</button>
 <div id="panel">
   <label>민감도 <input id="sens" type="range" min="0.3" max="3" step="0.1" value="1.2"><span id="sensv">1.2</span></label>
-  <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+  <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+  <label>노면 진동 물결 <input id="vib" type="checkbox" checked></label>
   <label>좌우 반전 <input id="invx" type="checkbox"></label>
   <label>앞뒤 반전 <input id="invy" type="checkbox"></label>
   <label>센서 값 표시 <input id="showhud" type="checkbox"></label>
@@ -62,45 +63,37 @@
 (() => {
 'use strict';
 
-// ---------- Simulation grid (linearised shallow-water equations, staggered grid) ----------
-const G = 1.0;          // simulation gravity
-const H0 = 1.0;         // rest depth
-const DT = 0.45;        // time step (CFL = sqrt(G*H0)*DT/dx = 0.45)
-const SUBSTEPS = 4;
-const FORCE_PER_G = 0.012;  // horizontal force (sim units) per 1 g of vehicle acceleration
-const FORCE_MAX = 0.016;
+// =====================================================================
+//  Physics: linearised shallow-water equations on a staggered grid (CPU)
+//  The grid is uploaded every frame as a height texture for the GPU.
+// =====================================================================
+const G = 1.0, H0 = 1.0, DT = 0.45, SUBSTEPS = 4;
+const FORCE_PER_G = 0.012, FORCE_MAX = 0.016;
 
-let NX, NY, h, u, v;    // h: NX*NY, u: (NX+1)*NY, v: NX*(NY+1)
+// Tank in world units: x across, z along (−z = far end = forward), y up
+const TANK = { hw: 0.5, hl: 0.78, depth: 0.34, level: 0.17, amp: 0.17 };
+const NX = 72, NZ = Math.round(NX * TANK.hl / TANK.hw);
 
-function initGrid() {
-  const aspect = innerWidth / innerHeight;
-  NY = 110;
-  NX = Math.max(30, Math.round(NY * aspect));
-  h = new Float32Array(NX * NY).fill(H0);
-  u = new Float32Array((NX + 1) * NY);
-  v = new Float32Array(NX * (NY + 1));
-  initRender();
-  initFoam();
-}
+const h = new Float32Array(NX * NZ).fill(H0);
+const u = new Float32Array((NX + 1) * NZ);
+const v = new Float32Array(NX * (NZ + 1));
 
-function step(fx, fy, damp) {
-  // velocities (walls: boundary faces stay 0)
-  for (let j = 0; j < NY; j++) {
+function step(fx, fz, damp) {
+  for (let j = 0; j < NZ; j++) {
     const row = j * (NX + 1), hr = j * NX;
     for (let i = 1; i < NX; i++) {
       const k = row + i;
       u[k] = (u[k] + DT * (-G * (h[hr + i] - h[hr + i - 1]) + fx)) * damp;
     }
   }
-  for (let j = 1; j < NY; j++) {
+  for (let j = 1; j < NZ; j++) {
     const row = j * NX;
     for (let i = 0; i < NX; i++) {
       const k = row + i;
-      v[k] = (v[k] + DT * (-G * (h[k] - h[k - NX]) + fy)) * damp;
+      v[k] = (v[k] + DT * (-G * (h[k] - h[k - NX]) + fz)) * damp;
     }
   }
-  // height (mass-conserving divergence)
-  for (let j = 0; j < NY; j++) {
+  for (let j = 0; j < NZ; j++) {
     const ur = j * (NX + 1), hr = j * NX;
     for (let i = 0; i < NX; i++) {
       const k = hr + i;
@@ -109,138 +102,316 @@ function step(fx, fy, damp) {
   }
 }
 
-// ---------- Rendering ----------
-const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
-const off = document.createElement('canvas');
-const octx = off.getContext('2d');
-const RS = 3;           // render pixels per grid cell
-let RW, RHt, img, hp;   // offscreen size, ImageData, per-pixel height
-
-function initRender() {
-  RW = NX * RS; RHt = NY * RS;
-  off.width = RW; off.height = RHt;
-  img = octx.createImageData(RW, RHt);
-  hp = new Float32Array(RW * RHt);
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(innerWidth * dpr);
-  canvas.height = Math.round(innerHeight * dpr);
-}
-
-function sampleH(gx, gy) {
-  if (gx < 0) gx = 0; if (gy < 0) gy = 0;
-  if (gx > NX - 1.001) gx = NX - 1.001; if (gy > NY - 1.001) gy = NY - 1.001;
-  const i = gx | 0, j = gy | 0, tx = gx - i, ty = gy - j, k = j * NX + i;
-  const a = h[k] + (h[k + 1] - h[k]) * tx;
-  const b = h[k + NX] + (h[k + NX + 1] - h[k + NX]) * tx;
-  return a + (b - a) * ty;
-}
-
-function render() {
-  // 1. upsample height field
-  for (let y = 0; y < RHt; y++) {
-    const gy = (y + 0.5) / RS - 0.5;
-    for (let x = 0; x < RW; x++) hp[y * RW + x] = sampleH((x + 0.5) / RS - 0.5, gy);
-  }
-  // 2. shade: refracted tile floor + depth absorption + specular sky
-  const d = img.data;
-  const SLOPE = 260;            // visual exaggeration of surface slope
-  const REFR = 26;              // refraction offset in render px
-  const TILE = 13 * RS;
-  const lx = -0.45, ly = -0.6, lz = 0.66; // light direction (normalised-ish)
-  const hx = lx, hy = ly, hz = lz + 1, hl = Math.hypot(hx, hy, hz);
-  const hnx = hx / hl, hny = hy / hl, hnz = hz / hl;
-  for (let y = 0; y < RHt; y++) {
-    const y0 = y > 0 ? y - 1 : y, y1 = y < RHt - 1 ? y + 1 : y;
-    for (let x = 0; x < RW; x++) {
-      const x0 = x > 0 ? x - 1 : x, x1 = x < RW - 1 ? x + 1 : x;
-      const p = y * RW + x;
-      const gx = (hp[y * RW + x1] - hp[y * RW + x0]) * SLOPE;
-      const gy = (hp[y1 * RW + x] - hp[y0 * RW + x]) * SLOPE;
-      const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
-      const nx = -gx * inv, ny = -gy * inv, nz = inv;
-      const depth = Math.max(0, hp[p]);
-
-      // tile floor seen through refraction
-      const bx = x + nx * REFR * depth, by = y + ny * REFR * depth;
-      let fx = (bx / TILE) % 1, fy = (by / TILE) % 1;
-      if (fx < 0) fx += 1; if (fy < 0) fy += 1;
-      const grout = (fx < 0.05 || fy < 0.05) ? 0.72 : 1.0;
-      let r = 215 * grout, g = 235 * grout, b = 240 * grout;
-
-      // caustic-ish brightening where surface is convex
-      const lap = (hp[y * RW + x0] + hp[y * RW + x1] + hp[y0 * RW + x] + hp[y1 * RW + x] - 4 * hp[p]);
-      const caus = Math.max(-0.25, Math.min(0.5, -lap * 900));
-      r *= 1 + caus * 0.5; g *= 1 + caus * 0.5; b *= 1 + caus * 0.4;
-
-      // absorption by water depth (deeper = bluer/darker)
-      const vis = Math.max(0, H0 + (depth - H0) * 1.8);   // exaggerate depth differences
-      const t = Math.exp(-1.6 * vis);
-      r = r * t + 4 * (1 - t);
-      g = g * t + 58 * (1 - t);
-      b = b * t + 98 * (1 - t);
-
-      // reflections
-      const fres = 0.04 + 0.5 * Math.pow(1 - nz, 2);
-      const spec = Math.pow(Math.max(0, nx * hnx + ny * hny + nz * hnz), 90) * 255;
-      r += (200 - r) * fres + spec; g += (230 - g) * fres + spec; b += (255 - b) * fres + spec;
-
-      // tray edge shading
-      const ex = Math.min(x, RW - 1 - x), ey = Math.min(y, RHt - 1 - y);
-      const e = Math.min(ex, ey);
-      if (e < 10) { const s = 0.55 + 0.045 * e; r *= s; g *= s; b *= s; }
-
-      const q = p * 4;
-      d[q] = r; d[q + 1] = g; d[q + 2] = b; d[q + 3] = 255;
+// Add a drop (mass-conserving: dip in the middle, ring around)
+function drop(gx, gz, radius, strength) {
+  const r = Math.ceil(radius * 2.2);
+  for (let j = Math.max(0, (gz | 0) - r); j < Math.min(NZ, (gz | 0) + r + 1); j++)
+    for (let i = Math.max(0, (gx | 0) - r); i < Math.min(NX, (gx | 0) + r + 1); i++) {
+      const d2 = ((i - gx) ** 2 + (j - gz) ** 2) / (radius * radius);
+      h[j * NX + i] -= strength * (1 - d2) * Math.exp(-d2);
     }
-  }
-  octx.putImageData(img, 0, 0);
-  ctx.imageSmoothingEnabled = true;
-  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
-  drawFoam();
 }
 
-// ---------- Floating specks (advected by the flow, make motion easy to read) ----------
-let foam = [];
-function initFoam() {
-  foam = [];
-  for (let n = 0; n < 45; n++) foam.push({ x: Math.random() * NX, y: Math.random() * NY, r: 0.6 + Math.random() * 1.2 });
-}
-function velAt(x, y) {
-  const i = Math.min(NX, Math.max(0, Math.round(x))), j = Math.min(NY - 1, Math.max(0, y | 0));
-  const i2 = Math.min(NX - 1, Math.max(0, x | 0)), j2 = Math.min(NY, Math.max(0, Math.round(y)));
-  return [u[j * (NX + 1) + i], v[j2 * NX + i2]];
-}
-function moveFoam() {
-  for (const f of foam) {
-    const [vx, vy] = velAt(f.x, f.y);
-    f.x += vx * DT * SUBSTEPS * 1.6 + (Math.random() - 0.5) * 0.02;
-    f.y += vy * DT * SUBSTEPS * 1.6 + (Math.random() - 0.5) * 0.02;
-    if (f.x < 0.5) f.x = 0.5; if (f.x > NX - 0.5) f.x = NX - 0.5;
-    if (f.y < 0.5) f.y = 0.5; if (f.y > NY - 0.5) f.y = NY - 0.5;
-  }
-}
-function drawFoam() {
-  const sx = canvas.width / NX, sy = canvas.height / NY;
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
-  for (const f of foam) {
-    ctx.beginPath();
-    ctx.arc(f.x * sx, f.y * sy, f.r * sx * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-  }
+// =====================================================================
+//  WebGL2 renderer
+// =====================================================================
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+if (!gl) {
+  document.getElementById('overlay').innerHTML =
+    '<h1>😢</h1><p>이 브라우저는 WebGL2를 지원하지 않아요. 최신 Safari나 Chrome에서 열어 주세요.</p>';
+  return;
 }
 
-// ---------- Sensors ----------
-// Everything in device coordinates (x: right, y: top of phone, z: out of screen), m/s^2.
-const grav = [0, 9.81, 0];      // low-passed accelerationIncludingGravity (points "up")
-let gravInit = false;
-const acc = [0, 0, 0];          // smoothed linear acceleration
-let lastT = 0, sensorAlive = false;
-let lat = 0, lon = 0;           // pseudo-force on the water in m/s^2 (lat: right+, lon: forward+)
+const COMMON = `#version 300 es
+precision highp float;
+uniform sampler2D uH;
+uniform vec4 uTank;      // halfW, halfL, depth, level
+uniform float uAmp;
+uniform vec2 uTexel;
+uniform vec3 uCam;
+const vec3 SUN = normalize(vec3(0.35, 1.0, -0.5));
+const vec3 ABSORB = vec3(3.4, 1.05, 0.7);
+const vec3 SCATTER = vec3(0.02, 0.17, 0.24);
 
+vec2 toUV(vec2 xz) { return vec2(xz.x / (2.0 * uTank.x) + 0.5, xz.y / (2.0 * uTank.y) + 0.5); }
+float hAt(vec2 xz) { return max(0.004, uTank.w + (texture(uH, toUV(xz)).r - 1.0) * uAmp); }
+vec3 normalAt(vec2 xz) {
+  float ex = 2.0 * uTank.x * uTexel.x, ez = 2.0 * uTank.y * uTexel.y;
+  float dx = (hAt(xz + vec2(ex, 0.0)) - hAt(xz - vec2(ex, 0.0))) / (2.0 * ex);
+  float dz = (hAt(xz + vec2(0.0, ez)) - hAt(xz - vec2(0.0, ez))) / (2.0 * ez);
+  return normalize(vec3(-dx, 1.0, -dz));
+}
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 tile(vec2 c) {
+  vec2 g = c / 0.075, f = fract(g), id = floor(g);
+  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  float grout = smoothstep(0.035, 0.08, e);
+  vec3 base = vec3(0.88, 0.93, 0.95) * (0.93 + 0.09 * hash(id));
+  base *= 1.0 - 0.06 * smoothstep(0.08, 0.5, e);       // slight glaze bevel
+  return mix(vec3(0.50, 0.58, 0.62), base, grout);
+}
+vec3 sky(vec3 d) {
+  float t = clamp(d.y, 0.0, 1.0);
+  vec3 c = mix(vec3(0.80, 0.87, 0.95), vec3(0.30, 0.50, 0.80), pow(t, 0.55));
+  c += vec3(1.0, 0.96, 0.88) * pow(max(dot(d, SUN), 0.0), 10.0) * 0.35;
+  return c;
+}
+// light focusing from surface curvature (cheap caustics)
+float caustic(vec3 p) {
+  float s = hAt(p.xz) - p.y;
+  if (s <= 0.0) return 1.0;
+  vec2 q = p.xz + SUN.xz / SUN.y * s * 0.75;
+  float e = 2.0 * uTank.x * uTexel.x * 1.2;
+  float c = hAt(q);
+  float lap = hAt(q + vec2(e, 0.0)) + hAt(q - vec2(e, 0.0)) + hAt(q + vec2(0.0, e)) + hAt(q - vec2(0.0, e)) - 4.0 * c;
+  float k = -lap / (e * e) * s * 0.6;
+  return clamp(1.0 + k, 0.6, 1.8);
+}
+float aoAt(vec3 p) {
+  float a = uTank.x - abs(p.x), b = uTank.y - abs(p.z), c = p.y;
+  float second = max(min(a, b), min(max(a, b), c));
+  return 0.55 + 0.45 * smoothstep(0.0, 0.09, second);
+}
+vec3 tankColor(vec3 p, int face) {
+  vec2 tc = face == 0 ? p.xz : (face == 1 ? p.zy : p.xy);
+  return tile(tc) * aoAt(p);
+}
+`;
+
+const SURF_VS = `#version 300 es
+precision highp float;
+in vec2 aUV;
+uniform sampler2D uH;
+uniform mat4 uVP;
+uniform vec4 uTank;
+uniform float uAmp;
+out vec3 vPos;
+void main() {
+  float hh = textureLod(uH, aUV, 0.0).r;
+  vec3 p = vec3((aUV.x - 0.5) * 2.0 * uTank.x, max(0.004, uTank.w + (hh - 1.0) * uAmp), (aUV.y - 0.5) * 2.0 * uTank.y);
+  vPos = p;
+  gl_Position = uVP * vec4(p, 1.0);
+}`;
+
+const SURF_FS = COMMON + `
+in vec3 vPos;
+out vec4 outColor;
+vec3 traceTank(vec3 o, vec3 d) {
+  float t = 1e3; int face = 0;
+  if (d.y < 0.0) t = -o.y / d.y;
+  float tx = ((d.x > 0.0 ? uTank.x : -uTank.x) - o.x) / d.x;
+  if (tx > 0.0 && tx < t) { t = tx; face = 1; }
+  float tz = ((d.z > 0.0 ? uTank.y : -uTank.y) - o.z) / d.z;
+  if (tz > 0.0 && tz < t) { t = tz; face = 2; }
+  vec3 p = o + d * t;
+  vec3 col = tankColor(p, face) * (0.62 + 0.38 * caustic(p));
+  vec3 tr = exp(-ABSORB * t);
+  return col * tr + SCATTER * (1.0 - tr);
+}
+void main() {
+  vec3 n = normalAt(vPos.xz);
+  vec3 V = normalize(vPos - uCam);
+  vec3 R = reflect(V, n);
+  vec3 T = refract(V, n, 1.0 / 1.333);
+  float cosi = max(dot(-V, n), 0.0);
+  float fres = 0.02 + 0.98 * pow(1.0 - cosi, 5.0);
+  vec3 below = traceTank(vPos, T);
+  vec3 above = sky(R);
+  vec3 col = mix(below, above, fres);
+  float sp = max(dot(R, SUN), 0.0);
+  col += vec3(1.0, 0.97, 0.9) * (pow(sp, 900.0) * 2.5 + pow(sp, 120.0) * 0.25);
+  // meniscus: thin bright line where water meets the walls
+  float wd = min(uTank.x - abs(vPos.x), uTank.y - abs(vPos.z));
+  col += vec3(0.25) * (1.0 - smoothstep(0.0, 0.006, wd));
+  outColor = vec4(pow(col, vec3(1.0 / 1.1)), 1.0);
+}`;
+
+const TANK_VS = `#version 300 es
+precision highp float;
+in vec3 aPos; in float aFace;
+uniform mat4 uVP;
+out vec3 vPos; flat out int vFace;
+void main() { vPos = aPos; vFace = int(aFace); gl_Position = uVP * vec4(aPos, 1.0); }`;
+
+const TANK_FS = COMMON + `
+in vec3 vPos; flat in int vFace;
+out vec4 outColor;
+void main() {
+  vec3 col;
+  if (vFace <= 2) {
+    col = tankColor(vPos, vFace);
+    vec3 nrm = vFace == 0 ? vec3(0, 1, 0) : (vFace == 1 ? vec3(-sign(vPos.x), 0, 0) : vec3(0, 0, 1));
+    col *= 0.78 + 0.3 * max(dot(nrm, SUN), 0.0);
+    float wl = hAt(clamp(vPos.xz, -uTank.xy + 0.002, uTank.xy - 0.002));
+    float above = vPos.y - wl;
+    if (above < 0.0) {                         // under water (rarely visible directly)
+      vec3 tr = exp(-ABSORB * (-above + 0.1));
+      col = col * (0.62 + 0.38 * caustic(vPos)) * tr + SCATTER * (1.0 - tr);
+    } else {
+      col *= 1.0 - 0.18 * exp(-above / 0.012);  // wet band just above the water line
+    }
+  } else if (vFace == 3) {                     // rim
+    col = vec3(0.93, 0.95, 0.96) * (0.85 + 0.15 * hash(floor(vPos.xz * 40.0)) * 0.3);
+  } else {                                     // outer front face
+    col = vec3(0.62, 0.68, 0.72) * (0.6 + 0.4 * smoothstep(-0.25, uTank.z, vPos.y));
+  }
+  outColor = vec4(pow(col, vec3(1.0 / 1.1)), 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; U[name] = gl.getUniformLocation(p, name); }
+  return { p, U };
+}
+const surfProg = program(SURF_VS, SURF_FS);
+const tankProg = program(TANK_VS, TANK_FS);
+
+// --- height texture
+const hTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, hTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, NX, NZ, 0, gl.RED, gl.FLOAT, h);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+// --- surface mesh
+const MX = 150, MZ = Math.round(MX * TANK.hl / TANK.hw);
+const surfVAO = gl.createVertexArray();
+let surfCount;
+{
+  gl.bindVertexArray(surfVAO);
+  const uv = new Float32Array((MX + 1) * (MZ + 1) * 2);
+  let o = 0;
+  for (let j = 0; j <= MZ; j++) for (let i = 0; i <= MX; i++) { uv[o++] = i / MX; uv[o++] = j / MZ; }
+  const idx = new Uint32Array(MX * MZ * 6);
+  o = 0;
+  for (let j = 0; j < MZ; j++) for (let i = 0; i < MX; i++) {
+    const a = j * (MX + 1) + i, b = a + 1, c = a + MX + 1, d = c + 1;
+    idx[o++] = a; idx[o++] = c; idx[o++] = b; idx[o++] = b; idx[o++] = c; idx[o++] = d;
+  }
+  surfCount = idx.length;
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(surfProg.p, 'aUV');
+  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+}
+
+// --- tank mesh (floor, 3 inner walls, rim, outer front face)
+const tankVAO = gl.createVertexArray();
+let tankCount;
+{
+  const { hw, hl, depth } = TANK, R = 0.045, B = -0.6;
+  const verts = [];
+  const quad = (a, b, c, d, f) => { for (const p of [a, b, c, a, c, d]) verts.push(p[0], p[1], p[2], f); };
+  quad([-hw, 0, -hl], [hw, 0, -hl], [hw, 0, hl], [-hw, 0, hl], 0);                     // floor
+  quad([-hw, 0, -hl], [-hw, depth, -hl], [-hw, depth, hl], [-hw, 0, hl], 1);           // left
+  quad([hw, 0, -hl], [hw, depth, -hl], [hw, depth, hl], [hw, 0, hl], 1);               // right
+  quad([-hw, 0, -hl], [hw, 0, -hl], [hw, depth, -hl], [-hw, depth, -hl], 2);           // far
+  const y = depth, W = hw + R, L = hl + R;
+  quad([-W, y, -L], [W, y, -L], [W, y, -hl], [-W, y, -hl], 3);                         // rim far
+  quad([-W, y, hl], [W, y, hl], [W, y, L], [-W, y, L], 3);                             // rim near
+  quad([-W, y, -hl], [-hw, y, -hl], [-hw, y, hl], [-W, y, hl], 3);                     // rim left
+  quad([hw, y, -hl], [W, y, -hl], [W, y, hl], [hw, y, hl], 3);                         // rim right
+  quad([-W, B, L], [W, B, L], [W, y, L], [-W, y, L], 4);                               // outer front
+  const data = new Float32Array(verts);
+  tankCount = data.length / 4;
+  gl.bindVertexArray(tankVAO);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  const lp = gl.getAttribLocation(tankProg.p, 'aPos'), lf = gl.getAttribLocation(tankProg.p, 'aFace');
+  gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 16, 0);
+  gl.enableVertexAttribArray(lf); gl.vertexAttribPointer(lf, 1, gl.FLOAT, false, 16, 12);
+}
+gl.bindVertexArray(null);
+
+// --- camera
+const cam = { pos: [0, 2.05, 1.25], target: [0, 0.02, -0.12], fov: 42 * Math.PI / 180 };
+let VP, camBasis;
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  const aspect = canvas.width / canvas.height;
+  // fit the tank horizontally on narrow screens
+  const fovY = aspect < 0.62 ? 2 * Math.atan(Math.tan(cam.fov / 2) * 0.62 / aspect) : cam.fov;
+  const f = norm(sub(cam.target, cam.pos)), r = norm(cross(f, [0, 1, 0])), up = cross(r, f);
+  camBasis = { f, r, up, t: Math.tan(fovY / 2), aspect };
+  const n = 0.05, fa = 20, tt = 1 / Math.tan(fovY / 2);
+  const P = [tt / aspect, 0, 0, 0, 0, tt, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
+  const e = cam.pos;
+  const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0,
+    -dot(r, e), -dot(up, e), dot(f, e), 1];
+  VP = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + rr] * V[c * 4 + k];
+    VP[c * 4 + rr] = s;
+  }
+}
+resize();
+addEventListener('resize', resize);
+
+function setCommon(U) {
+  gl.uniformMatrix4fv(U.uVP, false, VP);
+  gl.uniform1i(U.uH, 0);
+  gl.uniform4f(U.uTank, TANK.hw, TANK.hl, TANK.depth, TANK.level);
+  gl.uniform1f(U.uAmp, TANK.amp);
+  if (U.uTexel) gl.uniform2f(U.uTexel, 1 / NX, 1 / NZ);
+  if (U.uCam) gl.uniform3f(U.uCam, cam.pos[0], cam.pos[1], cam.pos[2]);
+}
+
+function draw() {
+  gl.bindTexture(gl.TEXTURE_2D, hTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NZ, gl.RED, gl.FLOAT, h);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.04, 0.09, 0.125, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.activeTexture(gl.TEXTURE0);
+
+  gl.useProgram(tankProg.p); setCommon(tankProg.U);
+  gl.bindVertexArray(tankVAO); gl.drawArrays(gl.TRIANGLES, 0, tankCount);
+
+  gl.useProgram(surfProg.p); setCommon(surfProg.U);
+  gl.bindVertexArray(surfVAO); gl.drawElements(gl.TRIANGLES, surfCount, gl.UNSIGNED_INT, 0);
+}
+
+// Screen point -> grid coordinates on the water plane (for tap drops)
+function screenToGrid(cx, cy) {
+  const { f, r, up, t, aspect } = camBasis;
+  const sx = (cx / innerWidth * 2 - 1) * t * aspect, sy = (1 - cy / innerHeight * 2) * t;
+  const d = norm([f[0] + r[0] * sx + up[0] * sy, f[1] + r[1] * sx + up[1] * sy, f[2] + r[2] * sx + up[2] * sy]);
+  if (d[1] >= 0) return null;
+  const k = (TANK.level - cam.pos[1]) / d[1];
+  const x = cam.pos[0] + d[0] * k, z = cam.pos[2] + d[2] * k;
+  if (Math.abs(x) > TANK.hw || Math.abs(z) > TANK.hl) return null;
+  return [(x / (2 * TANK.hw) + 0.5) * NX - 0.5, (z / (2 * TANK.hl) + 0.5) * NZ - 0.5];
+}
+
+// =====================================================================
+//  Sensors (device coords: x right, y top of phone, z out of screen; m/s^2)
+// =====================================================================
+const grav = [0, 9.81, 0];
+let gravInit = false;
+const acc = [0, 0, 0];
+let lastT = 0, sensorAlive = false, lat = 0, lon = 0, vibration = 0;
 
 function onMotion(e) {
   const ig = e.accelerationIncludingGravity;
@@ -250,113 +421,117 @@ function onMotion(e) {
   const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
   lastT = now;
   const f = [ig.x, ig.y, ig.z];
-
   if (!gravInit) { grav[0] = f[0]; grav[1] = f[1]; grav[2] = f[2]; gravInit = true; }
   const ag = 1 - Math.exp(-dt / 0.9);
   for (let k = 0; k < 3; k++) grav[k] += (f[k] - grav[k]) * ag;
 
-  let a;
   const la = e.acceleration;
-  if (la && la.x != null) a = [la.x, la.y, la.z];
-  else a = [f[0] - grav[0], f[1] - grav[1], f[2] - grav[2]];
+  const a = (la && la.x != null) ? [la.x, la.y, la.z] : [f[0] - grav[0], f[1] - grav[1], f[2] - grav[2]];
+  const aa = 1 - Math.exp(-dt / 0.12);
+  let jitter = 0;
+  for (let k = 0; k < 3; k++) { jitter += (a[k] - acc[k]) ** 2; acc[k] += (a[k] - acc[k]) * aa; }
+  vibration += (Math.sqrt(jitter) - vibration) * (1 - Math.exp(-dt / 0.3));
 
-  const aa = 1 - Math.exp(-dt / 0.12);   // smooth out road vibration
-  for (let k = 0; k < 3; k++) acc[k] += (a[k] - acc[k]) * aa;
-
-  // Horizontal frame: "down" = -gravity; right = device x projected; forward = right × down
   const down = norm([-grav[0], -grav[1], -grav[2]]);
-  const ex = [1, 0, 0], exd = dot(ex, down);
-  const right = norm([ex[0] - exd * down[0], ex[1] - exd * down[1], ex[2] - exd * down[2]]);
+  const exd = down[0];
+  const right = norm([1 - exd * down[0], -exd * down[1], -exd * down[2]]);
   const fwd = cross(right, down);
-
-  // Water feels the opposite of the vehicle's acceleration (inertia)
-  lat = -dot(acc, right);
+  lat = -dot(acc, right);   // water feels the opposite of the vehicle's acceleration
   lon = -dot(acc, fwd);
 }
 
-// ---------- Touch / mouse fallback (also a demo on desktop) ----------
-let drag = null, dragF = [0, 0];
-canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; });
+// =====================================================================
+//  Touch / mouse / keyboard
+// =====================================================================
+let drag = null, dragF = [0, 0], moved = false;
+canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; moved = false; });
 addEventListener('pointermove', e => {
   if (!drag) return;
-  dragF = [(e.clientX - drag[0]) / innerWidth * 2, (e.clientY - drag[1]) / innerHeight * 2];
+  const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
+  if (Math.hypot(dx, dy) > 12) moved = true;
+  if (moved) dragF = [dx / innerWidth * 2, dy / innerHeight * 2];
 });
-addEventListener('pointerup', () => { drag = null; dragF = [0, 0]; });
+addEventListener('pointerup', e => {
+  if (drag && !moved) { const g = screenToGrid(e.clientX, e.clientY); if (g) drop(g[0], g[1], 2.2, 0.35); }
+  drag = null; dragF = [0, 0];
+});
 const keys = {};
 addEventListener('keydown', e => keys[e.key] = true);
 addEventListener('keyup', e => keys[e.key] = false);
 
-// ---------- UI ----------
+// =====================================================================
+//  UI
+// =====================================================================
 const $ = id => document.getElementById(id);
 const settings = JSON.parse(localStorage.getItem('mw-settings') || '{}');
-const sens = $('sens'), damp = $('damp'), invx = $('invx'), invy = $('invy'), showhud = $('showhud');
+const sens = $('sens'), damp = $('damp'), vib = $('vib'), invx = $('invx'), invy = $('invy'), showhud = $('showhud');
 if (settings.sens) sens.value = settings.sens;
 if (settings.damp != null) damp.value = settings.damp;
+if (settings.vib != null) vib.checked = settings.vib;
 invx.checked = !!settings.invx; invy.checked = !!settings.invy; showhud.checked = !!settings.hud;
 function save() {
   $('sensv').textContent = (+sens.value).toFixed(1);
   $('hud').style.display = showhud.checked ? 'block' : 'none';
-  localStorage.setItem('mw-settings', JSON.stringify({
-    sens: sens.value, damp: damp.value, invx: invx.checked, invy: invy.checked, hud: showhud.checked }));
+  localStorage.setItem('mw-settings', JSON.stringify({ sens: sens.value, damp: damp.value, vib: vib.checked,
+    invx: invx.checked, invy: invy.checked, hud: showhud.checked }));
 }
-[sens, damp, invx, invy, showhud].forEach(el => el.addEventListener('input', save));
+[sens, damp, vib, invx, invy, showhud].forEach(el => el.addEventListener('input', save));
 save();
 $('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
 $('calib').onclick = () => { gravInit = false; acc.fill(0); };
 $('reset').onclick = () => { h.fill(H0); u.fill(0); v.fill(0); };
 
-let wakeLock = null;
-async function keepAwake() {
-  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
-}
+let running = false;
+async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
 
-let running = false;
 $('start').onclick = async () => {
   if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-    try { await DeviceMotionEvent.requestPermission(); } catch (_) {}   // iOS
+    try { await DeviceMotionEvent.requestPermission(); } catch (_) {}
   }
   addEventListener('devicemotion', onMotion);
   keepAwake();
-  try { screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait').catch(() => {}); } catch (_) {}
+  try { screen.orientation.lock('portrait').catch(() => {}); } catch (_) {}
   $('overlay').style.display = 'none';
   $('gear').style.display = 'block';
   running = true;
   setTimeout(() => {
     if (!sensorAlive) {
       const hud = $('hud'); hud.style.display = 'block';
-      hud.textContent = '가속도 센서를 찾지 못했어요.\n화면을 드래그(또는 방향키)해서 물을 움직여 보세요.';
+      hud.textContent = '가속도 센서를 찾지 못했어요.\n화면을 드래그(또는 방향키)해서 물을 움직이고,\n톡 쳐서 물방울을 떨어뜨려 보세요.';
     }
   }, 1500);
 };
 
-addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(initGrid, 200); });
-
-// ---------- Main loop ----------
+// =====================================================================
+//  Main loop
+// =====================================================================
+let idleT = 0;
 function frame() {
   requestAnimationFrame(frame);
   const s = +sens.value;
   let gx = (invx.checked ? -lat : lat) / 9.81 * s;
-  let gy = (invy.checked ? -lon : lon) / 9.81 * s;   // forward = screen up
-  // manual input
+  let gy = (invy.checked ? -lon : lon) / 9.81 * s;      // + = toward the far end
   gx += dragF[0] * 0.6 + ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * 0.5;
   gy -= dragF[1] * 0.6 + ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * 0.5;
 
-  let fx = gx * FORCE_PER_G, fy = -gy * FORCE_PER_G;  // screen y grows downward
-  const m = Math.hypot(fx, fy);
-  if (m > FORCE_MAX) { fx *= FORCE_MAX / m; fy *= FORCE_MAX / m; }
+  let fx = gx * FORCE_PER_G, fz = -gy * FORCE_PER_G;
+  const m = Math.hypot(fx, fz);
+  if (m > FORCE_MAX) { fx *= FORCE_MAX / m; fz *= FORCE_MAX / m; }
 
-  const dmp = 0.990 + 0.0095 * (+damp.value);   // per substep
-  for (let n = 0; n < SUBSTEPS; n++) step(fx, fy, dmp);
-  moveFoam();
-  render();
+  // road vibration -> small random ripples
+  if (vib.checked && sensorAlive && vibration > 0.25 && Math.random() < Math.min(0.6, vibration * 0.25))
+    drop(Math.random() * NX, Math.random() * NZ, 1.3, Math.min(0.06, 0.02 * vibration));
+  // before the user starts, a gentle ambient drip so the water looks alive
+  if (!running && (idleT += 1) % 50 === 0) drop(Math.random() * NX, Math.random() * NZ, 2.0, 0.25);
 
-  if (showhud.checked && sensorAlive) {
-    $('hud').textContent = `좌우 ${(lat / 9.81).toFixed(2)} g\n앞뒤 ${(lon / 9.81).toFixed(2)} g`;
-  }
+  const dmp = 0.990 + 0.0095 * (+damp.value);
+  for (let n = 0; n < SUBSTEPS; n++) step(fx, fz, dmp);
+  draw();
+
+  if (showhud.checked && sensorAlive)
+    $('hud').textContent = `좌우 ${(lat / 9.81).toFixed(2)} g\n앞뒤 ${(lon / 9.81).toFixed(2)} g\n진동 ${vibration.toFixed(2)}`;
 }
-
-initGrid();
 requestAnimationFrame(frame);
 })();
 </script>
