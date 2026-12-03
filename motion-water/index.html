@@ -5,32 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0c0a08">
-<title>물결 — 휴대폰이 컵이 되는 멀미 완화 앱</title>
+<meta name="theme-color" content="#0d1418">
+<title>물결 — 휴대폰 속 물</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0c0a08; overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #0d1418; overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-    color: #f6efe4; touch-action: none; user-select: none; -webkit-user-select: none; }
+    color: #eef6f8; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 18px; background: rgba(12, 10, 8, .72); text-align: center; padding: 24px; }
+    justify-content: center; gap: 18px; background: rgba(8, 14, 18, .66); text-align: center; padding: 24px; }
   #overlay h1 { margin: 0; font-size: 28px; font-weight: 700; }
-  #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .88; font-size: 15px; }
+  #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .9; font-size: 15px; }
   button { font: inherit; border: 0; border-radius: 999px; padding: 14px 28px; font-size: 17px;
-    font-weight: 600; background: #f2b632; color: #2a1802; cursor: pointer; }
+    font-weight: 600; background: #5cc8e8; color: #032430; cursor: pointer; }
   #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
     width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35);
     color: #fff; font-size: 22px; display: none; }
   #panel { position: fixed; left: 12px; right: 12px; top: max(70px, calc(env(safe-area-inset-top) + 70px));
-    background: rgba(18, 14, 10, .93); border-radius: 18px; padding: 16px 18px; display: none;
+    background: rgba(8, 16, 20, .93); border-radius: 18px; padding: 16px 18px; display: none;
     font-size: 15px; max-width: 420px; margin: 0 auto; }
   #panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
   #panel input[type=range] { flex: 1; }
-  #panel select { font: inherit; padding: 4px 8px; border-radius: 8px; }
   #panel .row { display: flex; gap: 8px; margin-top: 12px; }
-  #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #4a3720; color: #f6efe4; }
+  #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #1f4552; color: #eef6f8; }
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
-    font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.8); text-shadow: 0 1px 2px #000;
+    font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
 </style>
 </head>
@@ -39,21 +38,21 @@
 <div id="hud"></div>
 
 <div id="overlay">
-  <h1>🍺 물결</h1>
-  <p>휴대폰이 그대로 컵이 돼요. 기울이면 안의 음료가 수평을 유지하고,
-     차가 회전하거나 흔들리면 실제처럼 출렁여요. 눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰
-     멀미를 줄이는 데 도움을 주려는 앱이에요.</p>
-  <p style="font-size:13px;opacity:.65">화면을 톡 치면 출렁, 설정(⚙︎)에서 맥주·물·콜라를 고를 수 있어요.</p>
+  <h1>💧 물결</h1>
+  <p>휴대폰 화면 뒤에 물이 담긴 투명한 상자가 있다고 생각해 보세요.
+     세우면 물이 아래로, 눕히면 바닥에 얇게 깔리고, 차가 흔들리면 그대로 출렁여요.
+     눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰 멀미를 줄이려는 앱이에요.</p>
+  <p style="font-size:13px;opacity:.65">화면을 톡 치면 물방울이 떨어져요. 컴퓨터에서는 드래그로 기울여 볼 수 있어요.</p>
   <button id="start">시작하기</button>
 </div>
 
 <button id="gear" aria-label="설정">⚙︎</button>
 <div id="panel">
-  <label>음료 <select id="kind"><option value="0">맥주</option><option value="1">물</option><option value="2">콜라</option></select></label>
-  <label>양 <input id="fill" type="range" min="0.3" max="0.85" step="0.01" value="0.68"></label>
-  <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="1.8"><span id="sensv">1.8</span></label>
+  <label>물의 양 <input id="fill" type="range" min="0.1" max="0.8" step="0.01" value="0.4"></label>
+  <label>상자 깊이 <input id="depth" type="range" min="0.2" max="1.2" step="0.05" value="0.6"></label>
+  <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="2"><span id="sensv">2.0</span></label>
   <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-  <label>좌우 반전 <input id="invx" type="checkbox"></label>
+  <label>노면 진동 물결 <input id="vib" type="checkbox" checked></label>
   <label>센서 값 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
@@ -65,181 +64,226 @@
 (() => {
 'use strict';
 const $ = id => document.getElementById(id);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 // =====================================================================
-//  Physics — the screen is the side of a glass.
-//  1D shallow-water sloshing along screen x, driven by the real gravity +
-//  vehicle acceleration projected onto the screen plane. Units: metres.
+//  The phone is a closed box (device coordinates):
+//    x: right, y: top of the phone, z: out of the screen toward the viewer
+//    x ∈ [-W/2, W/2], y ∈ [-H/2, H/2], z ∈ [-D, 0]   (z = 0 is the screen glass)
+//  Units: the screen height H = 1.
 // =====================================================================
-const S = 0.42;                 // the screen height represents a 42 cm tall glass (slower, bigger sloshes)
-const N = 110;                  // columns
-let W, dx, Heff;                // glass width, cell width, effective depth for wave speed
-let h = new Float32Array(N), u = new Float32Array(N + 1);
-let fill = 0.68;
+const H = 1;
+let W = 0.46, D = 0.6, EYE = 1.35;
+let fillFrac = 0.4;
 
-function initSim(keep) {
-  W = S * innerWidth / innerHeight;
-  dx = W / N;
-  Heff = W / Math.PI * 0.9;     // deep-water dispersion: fundamental mode behaves like depth ~ W/π
-  if (!keep) { h.fill(fill * S); u.fill(0); }
+// Water surface = plane dot(n, p) = c  (+ small ripples along n).
+// n follows the effective "up" with a damped spring (the fundamental slosh mode).
+let n = [0, 1, 0], nVel = [0, 0, 0], c = 0;
+let samples = new Float32Array(0), proj = new Float32Array(0);
+
+function initSamples() {
+  const k = 22, m = k * k * k;
+  samples = new Float32Array(m * 3); proj = new Float32Array(m);
+  let o = 0;
+  for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) for (let l = 0; l < k; l++) {
+    samples[o++] = ((i + Math.random()) / k - 0.5) * W;
+    samples[o++] = ((j + Math.random()) / k - 0.5) * H;
+    samples[o++] = -((l + Math.random()) / k) * D;
+  }
+}
+// plane offset so that the water volume stays constant (quantile of projections)
+function solvePlane() {
+  const m = proj.length;
+  for (let i = 0, o = 0; i < m; i++, o += 3) proj[i] = n[0] * samples[o] + n[1] * samples[o + 1] + n[2] * samples[o + 2];
+  proj.sort();
+  const q = fillFrac * (m - 1), i = Math.floor(q), t = q - i;
+  c = proj[i] + (proj[Math.min(m - 1, i + 1)] - proj[i]) * t;
 }
 
-function setFill(f) {
-  const target = f * S;
-  let mean = 0; for (let i = 0; i < N; i++) mean += h[i]; mean /= N;
-  for (let i = 0; i < N; i++) h[i] += target - mean;
-  fill = f;
+// ---- ripples: 2D wave equation in the surface plane's tangent coordinates
+const M = 128;
+let R = 0.7;                         // half-size of the ripple domain
+let rh = new Float32Array(M * M), rv = new Float32Array(M * M);
+let t1 = [1, 0, 0], t2 = [0, 0, -1];
+function updateTangents() {
+  let a = [1, 0, 0];
+  if (Math.abs(dot(a, n)) > 0.9) a = [0, 1, 0];
+  const p = norm([a[0] - dot(a, n) * n[0], a[1] - dot(a, n) * n[1], a[2] - dot(a, n) * n[2]]);
+  // blend toward the new basis slowly so ripples don't swim
+  t1 = norm([t1[0] * 0.9 + p[0] * 0.1, t1[1] * 0.9 + p[1] * 0.1, t1[2] * 0.9 + p[2] * 0.1]);
+  t1 = norm([t1[0] - dot(t1, n) * n[0], t1[1] - dot(t1, n) * n[1], t1[2] - dot(t1, n) * n[2]]);
+  t2 = cross(n, t1);
 }
-
-function step(dt, gx, gy, damp) {
-  for (let i = 1; i < N; i++) u[i] = (u[i] + dt * (-gy * (h[i] - h[i - 1]) / dx + gx)) * damp;
-  // a little viscosity so grid-scale noise dies out
-  for (let i = 1; i < N; i++) u[i] += 0.04 * ((u[i + 1] || 0) - 2 * u[i] + (u[i - 1] || 0));
-  u[0] = u[N] = 0;
-  for (let i = 0; i < N; i++) h[i] -= dt * Heff * (u[i + 1] - u[i]) / dx;
+function rippleStep(dt) {
+  const e = 2 * R / M, cw = 0.55, k = cw * cw * dt / (e * e), damp = Math.exp(-dt * 1.4);
+  for (let j = 1; j < M - 1; j++) for (let i = 1; i < M - 1; i++) {
+    const p = j * M + i;
+    rv[p] = (rv[p] + k * (rh[p - 1] + rh[p + 1] + rh[p - M] + rh[p + M] - 4 * rh[p])) * damp;
+  }
+  for (let p = 0; p < M * M; p++) rh[p] += rv[p] * dt;
 }
-const surfaceAt = x => {
-  const g = Math.min(N - 1.001, Math.max(0, x / dx - 0.5)), i = g | 0, t = g - i;
-  return h[i] + (h[i + 1] - h[i]) * t;
-};
+function rippleDrop(u, v, radius, strength) {
+  const gx = (u / (2 * R) + 0.5) * M, gy = (v / (2 * R) + 0.5) * M, r = radius / (2 * R) * M;
+  const rr = Math.ceil(r * 2.5);
+  for (let j = Math.max(1, (gy | 0) - rr); j < Math.min(M - 1, (gy | 0) + rr); j++)
+    for (let i = Math.max(1, (gx | 0) - rr); i < Math.min(M - 1, (gx | 0) + rr); i++) {
+      const d2 = ((i - gx) ** 2 + (j - gy) ** 2) / (r * r);
+      rh[j * M + i] -= strength * Math.exp(-d2);
+    }
+}
 
 // =====================================================================
-//  WebGL2
+//  WebGL2 ray tracer (one full-screen pass)
 // =====================================================================
 const canvas = $('c');
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: true });
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
 if (!gl) {
   $('overlay').innerHTML = '<h1>😢</h1><p>이 브라우저는 WebGL2를 지원하지 않아요. 최신 Safari나 Chrome에서 열어 주세요.</p>';
   return;
 }
 
-const LIQUID_FS = `#version 300 es
-precision highp float;
-uniform vec2 uRes;
-uniform float uS, uW, uTime, uFoam;
-uniform int uKind;               // 0 beer, 1 water, 2 cola
-uniform vec2 uGdir;              // unit gravity direction on screen (y up)
-uniform sampler2D uSurf;
-out vec4 o;
-
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec2 hash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * noise(p); p *= 2.03; a *= 0.5; } return s; }
-// cellular noise -> foam bubbles
-float cells(vec2 p) {
-  vec2 i = floor(p), f = fract(p); float d = 1.0;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec2 g = vec2(x, y), r = g + hash2(i + g) - f; d = min(d, dot(r, r));
-  }
-  return sqrt(d);
-}
-float surf(float x) { return texture(uSurf, vec2(clamp(x / uW, 0.0, 1.0), 0.5)).r; }
-
-void main() {
-  vec2 p = gl_FragCoord.xy / uRes.y * uS;          // metres, y up from the bottom
-  float xn = p.x / uW;
-  float s = surf(p.x);
-  float slope = (surf(p.x + 0.004) - surf(p.x - 0.004)) / 0.008;
-  float below = s - p.y;                           // depth below the surface (m)
-  vec3 col;
-
-  // ---- background above the liquid: dark glass with a warm backlight
-  vec3 bg = mix(vec3(0.03, 0.028, 0.026), vec3(0.10, 0.08, 0.06), exp(-pow((xn - 0.5) / 0.45, 2.0)) * (1.0 - p.y / uS * 0.6));
-  col = bg;
-
-  float foamTop = s + (uKind == 0 ? uFoam * (0.92 + 0.22 * fbm(vec2(p.x * 38.0, uTime * 0.15))) : 0.0);
-
-  if (below > 0.0) {
-    float glow = exp(-pow((xn - 0.5) / 0.38, 2.0));
-    float depthN = clamp(below / uS, 0.0, 1.0);
-    if (uKind == 0) {                               // beer
-      vec3 lite = vec3(1.0, 0.78, 0.26), mid = vec3(0.93, 0.55, 0.08), deep = vec3(0.50, 0.20, 0.02);
-      col = mix(mix(deep, mid, glow), lite, glow * exp(-depthN * 2.2));
-      col *= 0.82 + 0.18 * exp(-below * 18.0);
-      col += vec3(0.20, 0.10, 0.0) * fbm(vec2(p.x * 9.0, p.y * 3.0 - uTime * 0.3)) * glow;
-    } else if (uKind == 1) {                        // water
-      vec3 bgUnder = mix(vec3(0.05, 0.09, 0.12), vec3(0.22, 0.40, 0.50), glow);
-      col = mix(bgUnder, vec3(0.08, 0.30, 0.42), depthN * 0.7);
-      // caustic streaks
-      float c = fbm(vec2(p.x * 26.0 + slope * 4.0, p.y * 6.0 + uTime * 0.6));
-      col += vec3(0.35, 0.55, 0.6) * pow(c, 4.0) * 0.8 * exp(-below * 4.0);
-    } else {                                        // cola
-      col = mix(vec3(0.07, 0.025, 0.01), vec3(0.32, 0.11, 0.03), glow * exp(-depthN * 1.5));
-    }
-    // total internal reflection band just under the surface
-    float band = exp(-below / 0.004) * (0.5 + 0.5 * clamp(1.0 - abs(slope) * 2.0, 0.0, 1.0));
-    col += (uKind == 1 ? vec3(0.6, 0.8, 0.9) : vec3(0.9, 0.7, 0.35)) * band * 0.55;
-  }
-
-  // ---- foam head (beer) / light froth (cola)
-  if (uKind != 1 && p.y >= s - 0.006 && p.y < max(foamTop, s + 0.004)) {
-    float t = clamp((p.y - s) / max(foamTop - s, 1e-3), 0.0, 1.0);
-    vec2 fp = vec2(p.x, p.y - s) * 260.0;
-    float c1 = cells(fp + vec2(uTime * 0.1, 0.0)), c2 = cells(fp * 2.3 + 7.0);
-    float bub = 0.82 + 0.18 * smoothstep(0.15, 0.6, c1) * smoothstep(0.1, 0.5, c2);
-    vec3 cream = uKind == 0 ? vec3(1.0, 0.965, 0.88) : vec3(0.78, 0.62, 0.48);
-    vec3 fc = cream * bub * (0.78 + 0.22 * t);
-    float wet = smoothstep(0.0, 0.25, t);          // wet, translucent foam at the bottom
-    fc = mix(col * 1.15 + 0.15, fc, wet);
-    float a = uKind == 0 ? 1.0 : smoothstep(1.0, 0.4, t) * 0.85;
-    col = mix(col, fc, a * smoothstep(-0.006, 0.0, p.y - s));
-  }
-  if (uKind == 1) {                                 // thin bright surface line for water
-    float d = abs(p.y - s);
-    col += vec3(0.7, 0.9, 1.0) * exp(-d / 0.0012) * 0.5;
-  }
-
-  // ---- condensation droplets on a cold glass (beer / cola)
-  if (uKind != 1) {
-    vec2 g = p / 0.011, gi = floor(g), gf = fract(g);
-    vec2 c = hash2(gi) * 0.6 + 0.2;
-    float r = 0.12 + 0.22 * hash(gi + 3.1);
-    float d = length(gf - c) / r;
-    float present = step(0.45, hash(gi + 9.7)) * smoothstep(0.0, 0.03, foamTop + 0.01 - p.y);
-    if (d < 1.0 && present > 0.0) {
-      vec2 q = (gf - c) / r;
-      float rim = smoothstep(0.65, 1.0, d);
-      float hl = exp(-dot(q - vec2(-0.35, 0.35), q - vec2(-0.35, 0.35)) * 18.0);
-      col = mix(col, col * 0.7, rim * 0.6 * present) + vec3(1.0) * hl * 0.55 * present;
-      col += col * 0.12 * (1.0 - d) * present;
-    }
-  }
-
-  // ---- glass highlights
-  col += vec3(1.0) * (0.10 * exp(-pow((xn - 0.09) / 0.018, 2.0)) + 0.05 * exp(-pow((xn - 0.86) / 0.05, 2.0)));
-  col *= 0.88 + 0.12 * smoothstep(0.0, 0.08, min(xn, 1.0 - xn));
-  o = vec4(col, 1.0);
-}`;
-
-const QUAD_VS = `#version 300 es
+const VS = `#version 300 es
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 
-const BUB_VS = `#version 300 es
-in vec3 aB;                       // x, y, radius (m)
-uniform float uS, uW, uH;
-out float vR;
-void main() {
-  gl_Position = vec4(aB.x / uW * 2.0 - 1.0, aB.y / uS * 2.0 - 1.0, 0.0, 1.0);
-  gl_PointSize = max(2.0, aB.z * 2.0 / uS * uH);
-  vR = aB.z;
-}`;
-const BUB_FS = `#version 300 es
-precision mediump float;
-uniform vec3 uTint;
-in float vR;
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform vec3 uBox;          // W, H, D
+uniform float uEye;
+uniform vec3 uN, uT1, uT2, uLight;
+uniform float uC, uR, uAmp;
+uniform sampler2D uRip;
 out vec4 o;
+
+const vec3 ABSORB = vec3(1.7, 0.45, 0.26);
+const vec3 SCATTER = vec3(0.04, 0.20, 0.25);
+const float IOR = 1.333;
+
+float rip(vec3 p) {
+  vec2 q = vec2(dot(p, uT1), dot(p, uT2)) / (2.0 * uR) + 0.5;
+  return texture(uRip, q).r * uAmp;
+}
+float F(vec3 p) { return dot(uN, p) - uC - rip(p); }          // < 0 : inside water
+vec3 surfNormal(vec3 p) {
+  float e = 2.0 * uR / 128.0;
+  float du = (rip(p + uT1 * e) - rip(p - uT1 * e)) / (2.0 * e);
+  float dv = (rip(p + uT2 * e) - rip(p - uT2 * e)) / (2.0 * e);
+  return normalize(uN - du * uT1 - dv * uT2);
+}
+
+// distance to the box's inner walls; face: 0/1 = ±x, 2/3 = ±y, 4 = back, 5 = front glass
+float wallT(vec3 ro, vec3 rd, out int face) {
+  float t = 1e9; face = 4;
+  vec3 hi = vec3(uBox.x * 0.5, uBox.y * 0.5, 0.0), lo = vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z);
+  if (rd.x > 1e-6) { float k = (hi.x - ro.x) / rd.x; if (k < t) { t = k; face = 0; } }
+  if (rd.x < -1e-6) { float k = (lo.x - ro.x) / rd.x; if (k < t) { t = k; face = 1; } }
+  if (rd.y > 1e-6) { float k = (hi.y - ro.y) / rd.y; if (k < t) { t = k; face = 2; } }
+  if (rd.y < -1e-6) { float k = (lo.y - ro.y) / rd.y; if (k < t) { t = k; face = 3; } }
+  if (rd.z < -1e-6) { float k = (lo.z - ro.z) / rd.z; if (k < t) { t = k; face = 4; } }
+  if (rd.z > 1e-6) { float k = (hi.z - ro.z) / rd.z; if (k < t) { t = k; face = 5; } }
+  return max(t, 0.0);
+}
+float surfT(vec3 ro, vec3 rd, float tmax) {
+  float den = dot(uN, rd);
+  if (abs(den) < 1e-4) return -1.0;
+  float t = (uC - dot(uN, ro)) / den;
+  for (int i = 0; i < 3; i++) t -= F(ro + rd * t) / den;
+  return (t > 1e-4 && t < tmax) ? t : -1.0;
+}
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 tile(vec2 q) {
+  vec2 g = q / 0.085, f = fract(g), id = floor(g);
+  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  float grout = smoothstep(0.025, 0.06, e);
+  vec3 base = vec3(0.90, 0.94, 0.95) * (0.95 + 0.06 * hash(id));
+  base *= 1.0 - 0.05 * smoothstep(0.06, 0.5, e);
+  return mix(vec3(0.60, 0.67, 0.70), base, grout);
+}
+float caustic(vec3 p) {
+  float s = -F(p);
+  if (s <= 0.0) return 1.0;
+  float cl = max(dot(uN, uLight), 0.2);
+  vec3 q = p + uLight * (s / cl);
+  float e = 2.0 * uR / 128.0 * 1.3;
+  float lap = rip(q + uT1 * e) + rip(q - uT1 * e) + rip(q + uT2 * e) + rip(q - uT2 * e) - 4.0 * rip(q);
+  return clamp(1.0 - lap / (e * e) * s * 0.9, 0.45, 2.2);
+}
+vec3 faceNormal(int f) {
+  if (f == 0) return vec3(-1, 0, 0); if (f == 1) return vec3(1, 0, 0);
+  if (f == 2) return vec3(0, -1, 0); if (f == 3) return vec3(0, 1, 0);
+  if (f == 4) return vec3(0, 0, 1); return vec3(0, 0, -1);
+}
+vec3 shadeWall(vec3 p, int f) {
+  if (f == 5) return vec3(0.10, 0.12, 0.13);                    // looking back out through the screen
+  vec2 q = f <= 1 ? p.zy : (f <= 3 ? p.xz : p.xy);
+  vec3 col = tile(q);
+  // ambient occlusion along the box edges
+  vec3 dd = vec3(uBox.x * 0.5 - abs(p.x), uBox.y * 0.5 - abs(p.y), min(-p.z, uBox.z + p.z));
+  float a = dd.x, b = dd.y, cc = dd.z;
+  float second = max(min(a, b), min(max(a, b), cc));
+  col *= 0.6 + 0.4 * smoothstep(0.0, 0.12, second);
+  // light from the real-world ceiling
+  col *= 0.62 + 0.45 * max(dot(faceNormal(f), uLight), 0.0);
+  float fw = F(p);
+  if (fw < 0.0) col *= 0.7 + 0.3 * caustic(p) + 0.0;
+  else col *= 1.0 - 0.15 * exp(-fw / 0.01);                    // wet band above the water line
+  return col;
+}
+vec3 absorb(vec3 col, float L) { vec3 tr = exp(-ABSORB * L); return col * tr + SCATTER * (1.0 - tr); }
+
+// secondary ray: no more refraction, but accounts for the water it passes through
+vec3 secondary(vec3 ro, vec3 rd, bool inW) {
+  int f; float tw = wallT(ro, rd, f);
+  float ts = surfT(ro, rd, tw);
+  float wl = inW ? (ts > 0.0 ? ts : tw) : (ts > 0.0 ? tw - ts : 0.0);
+  return absorb(shadeWall(ro + rd * tw, f), wl);
+}
+float spec(vec3 r) { float s = max(dot(r, uLight), 0.0); return pow(s, 600.0) * 3.0 + pow(s, 60.0) * 0.18; }
+
 void main() {
-  vec2 q = gl_PointCoord * 2.0 - 1.0;
-  float d = length(q);
-  if (d > 1.0) discard;
-  float ring = smoothstep(0.55, 0.95, d) * (1.0 - smoothstep(0.95, 1.0, d));
-  float hl = exp(-dot(q - vec2(-0.35, -0.35), q - vec2(-0.35, -0.35)) * 14.0);
-  float a = clamp(ring * 0.75 + hl * 0.9 + 0.08, 0.0, 1.0);
-  o = vec4(mix(uTint, vec3(1.0), hl) * a, a);
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 S = vec3((uv.x - 0.5) * uBox.x, (uv.y - 0.5) * uBox.y, 0.0);
+  vec3 E = vec3(0.0, 0.0, uEye);
+  vec3 d = normalize(S - E);
+  bool inW = F(S) < 0.0;
+  int f; float tw = wallT(S, d, f);
+  float ts = surfT(S, d, tw);
+  vec3 col;
+  if (ts < 0.0) {
+    col = shadeWall(S + d * tw, f);
+    if (inW) col = absorb(col, tw);
+  } else {
+    vec3 p = S + d * ts;
+    vec3 N = surfNormal(p);
+    if (!inW) {                                             // air -> water
+      float ci = max(dot(-d, N), 0.0);
+      float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
+      vec3 rr = reflect(d, N), tt = refract(d, N, 1.0 / IOR);
+      col = mix(secondary(p + tt * 1e-3, tt, true), secondary(p + rr * 1e-3, rr, false), fr);
+      col += vec3(1.0, 0.98, 0.94) * spec(rr);
+    } else {                                                // water -> air (seen from below)
+      vec3 N2 = -N;
+      vec3 tt = refract(d, N2, IOR), rr = reflect(d, N2);
+      if (dot(tt, tt) < 1e-6) col = secondary(p + rr * 1e-3, rr, true);   // total internal reflection
+      else {
+        float ci = max(dot(-d, N2), 0.0);
+        float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
+        col = mix(secondary(p + tt * 1e-3, tt, false), secondary(p + rr * 1e-3, rr, true), fr);
+      }
+      col = absorb(col, ts);
+    }
+  }
+  // the water line where it touches the screen glass
+  float fs = F(S);
+  col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.0025) * 0.35;
+  col *= 1.0 - 0.10 * exp(-max(fs, 0.0) / 0.006) * step(0.0, fs);
+  // faint reflection on the screen glass itself
+  col += vec3(1.0) * 0.035 * smoothstep(0.2, 1.0, uv.y + (1.0 - uv.x) * 0.3);
+  o = vec4(pow(col, vec3(1.0 / 1.08)), 1.0);
 }`;
 
 function compile(type, src) {
@@ -247,85 +291,30 @@ function compile(type, src) {
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
   return sh;
 }
-function program(vs, fs) {
-  const p = gl.createProgram();
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; U[nm] = gl.getUniformLocation(p, nm); }
-  return { p, U };
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+const U = {};
+for (let i = 0, k = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < k; i++) {
+  const nm = gl.getActiveUniform(prog, i).name; U[nm] = gl.getUniformLocation(prog, nm);
 }
-const liquid = program(QUAD_VS, LIQUID_FS);
-const bubP = program(BUB_VS, BUB_FS);
-const emptyVAO = gl.createVertexArray();
-
-const surfTex = gl.createTexture();
-gl.bindTexture(gl.TEXTURE_2D, surfTex);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, N, 1, 0, gl.RED, gl.FLOAT, h);
+const vao = gl.createVertexArray();
+const ripTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, ripTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, M, M, 0, gl.RED, gl.FLOAT, rh);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-// ---- bubbles (CPU particles, drawn as point sprites)
-const MAXB = 420;
-const bub = new Float32Array(MAXB * 3), bubV = new Float32Array(MAXB), bubPh = new Float32Array(MAXB);
-let nucleation = [];
-const bubVAO = gl.createVertexArray(), bubBuf = gl.createBuffer();
-gl.bindVertexArray(bubVAO);
-gl.bindBuffer(gl.ARRAY_BUFFER, bubBuf);
-gl.bufferData(gl.ARRAY_BUFFER, bub.byteLength, gl.DYNAMIC_DRAW);
-{ const l = gl.getAttribLocation(bubP.p, 'aB'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 0, 0); }
-gl.bindVertexArray(null);
-
-const KIND = [
-  { bubbles: 300, rMin: 0.0005, rMax: 0.0013, vMin: 0.05, vMax: 0.11, tint: [1.0, 0.92, 0.65], foam: 0.045 },
-  { bubbles: 30, rMin: 0.0008, rMax: 0.0022, vMin: 0.06, vMax: 0.14, tint: [0.75, 0.9, 1.0], foam: 0 },
-  { bubbles: 380, rMin: 0.0004, rMax: 0.0011, vMin: 0.06, vMax: 0.13, tint: [0.9, 0.7, 0.55], foam: 0.012 },
-];
-let kind = 0;
-function spawn(i, anywhere) {
-  const k = KIND[kind];
-  let x, y;
-  if (!anywhere && Math.random() < 0.7 && nucleation.length) {   // streams from nucleation points
-    x = nucleation[(Math.random() * nucleation.length) | 0] + (Math.random() - 0.5) * 0.002;
-    y = 0.004 + Math.random() * 0.01;
-  } else {
-    x = Math.random() * W;
-    y = anywhere ? Math.random() * surfaceAt(x) : Math.random() * 0.05;
-  }
-  bub[i * 3] = x; bub[i * 3 + 1] = y;
-  bub[i * 3 + 2] = k.rMin + Math.random() * (k.rMax - k.rMin);
-  bubV[i] = k.vMin + Math.random() * (k.vMax - k.vMin);
-  bubPh[i] = Math.random() * 6.28;
-}
-function initBubbles() {
-  nucleation = Array.from({ length: 7 }, () => W * (0.12 + Math.random() * 0.76));
-  for (let i = 0; i < MAXB; i++) spawn(i, true);
-}
-let gdir = [0, -1];
-function moveBubbles(dt, t) {
-  const n = KIND[kind].bubbles;
-  const ux = -gdir[0], uy = -gdir[1];             // buoyancy: opposite to gravity
-  for (let i = 0; i < n; i++) {
-    const k = i * 3;
-    const wob = Math.sin(t * 9 + bubPh[i]) * 0.012;
-    const sp = bubV[i] * (1 + bub[k + 1] / S * 0.6);   // bubbles speed up as they rise
-    bub[k] += (ux * sp + uy * wob) * dt;
-    bub[k + 1] += (uy * sp - ux * wob) * dt;
-    bub[k + 2] *= 1 + 0.25 * dt;                  // grow a little while rising
-    const x = bub[k];
-    if (x < 0 || x > W || bub[k + 1] > surfaceAt(Math.min(W, Math.max(0, x))) - bub[k + 2] || bub[k + 1] < 0) spawn(i, false);
-  }
-}
-
 // =====================================================================
-//  Sensors — accelerationIncludingGravity IS what the liquid feels.
-//  Tilt stays 1:1 (real physics); vehicle acceleration is amplified by "민감도".
+//  Sensors: accelerationIncludingGravity ("up" + reaction to the car's motion)
+//  is exactly what the water feels. Tilt stays 1:1, car motion is amplified.
 // =====================================================================
 const f = [0, 9.81, 0], fSlow = [0, 9.81, 0];
-let fInit = false, sensorAlive = false, lastT = 0;
+let fInit = false, sensorAlive = false, lastT = 0, vibration = 0;
 function onMotion(e) {
   const ig = e.accelerationIncludingGravity;
   if (!ig || ig.x == null) return;
@@ -333,28 +322,38 @@ function onMotion(e) {
   const now = performance.now(), dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
   lastT = now;
   const raw = [ig.x, ig.y, ig.z];
-  if (!fInit) { for (let k = 0; k < 3; k++) { f[k] = fSlow[k] = raw[k]; } fInit = true; }
-  const a1 = 1 - Math.exp(-dt / 0.06), a2 = 1 - Math.exp(-dt / 1.0);
-  for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
+  if (!fInit) { for (let k = 0; k < 3; k++) f[k] = fSlow[k] = raw[k]; fInit = true; }
+  const a1 = 1 - Math.exp(-dt / 0.05), a2 = 1 - Math.exp(-dt / 1.0);
+  let jit = 0;
+  for (let k = 0; k < 3; k++) { jit += (raw[k] - f[k]) ** 2; f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
+  vibration += (Math.sqrt(jit) - vibration) * (1 - Math.exp(-dt / 0.3));
 }
 
 // =====================================================================
-//  Input
+//  Input: tap = drop; drag (no sensor) = tilt the virtual phone
 // =====================================================================
-let drag = null, dragF = 0, moved = false;
-canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; moved = false; });
+let demo = { roll: 0, pitch: 0.75 };       // pitch: how far the phone leans back
+let drag = null, moved = false;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, r: demo.roll, p: demo.pitch }; moved = false; });
 addEventListener('pointermove', e => {
   if (!drag) return;
-  const dxp = e.clientX - drag[0];
-  if (Math.abs(dxp) > 12) moved = true;
-  if (moved) dragF = dxp / innerWidth * 2;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.hypot(dx, dy) > 10) moved = true;
+  if (moved && !sensorAlive) {
+    demo.roll = drag.r + dx / innerWidth * 2.2;
+    demo.pitch = Math.max(-0.3, Math.min(1.6, drag.p + dy / innerHeight * 2.5));
+  }
 });
 addEventListener('pointerup', e => {
-  if (drag && !moved) {                            // tap: a splash pushes the liquid sideways
-    const x = e.clientX / innerWidth * W, dir = x < W / 2 ? 1 : -1;
-    for (let i = 1; i < N; i++) u[i] += dir * 0.25 * Math.exp(-((((i * dx) - x) / (W * 0.18)) ** 2));
+  if (drag && !moved) {
+    const S = [(e.clientX / innerWidth - 0.5) * W, (0.5 - e.clientY / innerHeight) * H, 0];
+    const d = norm([S[0], S[1], -EYE]);
+    const den = dot(n, d);
+    let p = S;
+    if (Math.abs(den) > 1e-3) { const t = (c - dot(n, S)) / den; if (t > 0) p = [S[0] + d[0] * t, S[1] + d[1] * t, S[2] + d[2] * t]; }
+    rippleDrop(dot(p, t1), dot(p, t2), 0.02, 0.025);
   }
-  drag = null; dragF = 0;
+  drag = null;
 });
 const keys = {};
 addEventListener('keydown', e => keys[e.key] = true);
@@ -363,25 +362,26 @@ addEventListener('keyup', e => keys[e.key] = false);
 // =====================================================================
 //  UI
 // =====================================================================
-const st = JSON.parse(localStorage.getItem('mw2') || '{}');
-const kindEl = $('kind'), fillEl = $('fill'), sens = $('sens'), damp = $('damp'), invx = $('invx'), showhud = $('showhud');
-if (st.kind != null) kindEl.value = st.kind;
+const st = JSON.parse(localStorage.getItem('mw3') || '{}');
+const fillEl = $('fill'), depthEl = $('depth'), sens = $('sens'), damp = $('damp'), vib = $('vib'), showhud = $('showhud');
 if (st.fill) fillEl.value = st.fill;
+if (st.depth) depthEl.value = st.depth;
 if (st.sens) sens.value = st.sens;
 if (st.damp != null) damp.value = st.damp;
-invx.checked = !!st.invx; showhud.checked = !!st.hud;
+if (st.vib != null) vib.checked = st.vib;
+showhud.checked = !!st.hud;
 function save() {
   $('sensv').textContent = (+sens.value).toFixed(1);
   $('hud').style.display = showhud.checked ? 'block' : 'none';
-  if (kind !== +kindEl.value) { kind = +kindEl.value; initBubbles(); }
-  setFill(+fillEl.value);
-  localStorage.setItem('mw2', JSON.stringify({ kind: kindEl.value, fill: fillEl.value, sens: sens.value,
-    damp: damp.value, invx: invx.checked, hud: showhud.checked }));
+  fillFrac = +fillEl.value;
+  if (D !== +depthEl.value * W) { D = +depthEl.value * W; initSamples(); }
+  localStorage.setItem('mw3', JSON.stringify({ fill: fillEl.value, depth: depthEl.value, sens: sens.value,
+    damp: damp.value, vib: vib.checked, hud: showhud.checked }));
 }
-[kindEl, fillEl, sens, damp, invx, showhud].forEach(el => el.addEventListener('input', save));
+[fillEl, depthEl, sens, damp, vib, showhud].forEach(el => el.addEventListener('input', save));
 $('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
 $('calib').onclick = () => { fInit = false; };
-$('reset').onclick = () => { initSim(false); };
+$('reset').onclick = () => { rh.fill(0); rv.fill(0); nVel = [0, 0, 0]; };
 
 let running = false;
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
@@ -399,87 +399,93 @@ $('start').onclick = async () => {
   setTimeout(() => {
     if (!sensorAlive) {
       const hud = $('hud'); hud.style.display = 'block';
-      hud.textContent = '가속도 센서를 찾지 못했어요.\n좌우로 드래그(또는 ←→ 키)해서 기울여 보세요.';
+      hud.textContent = '가속도 센서를 찾지 못했어요.\n드래그해서 휴대폰을 기울여 보고, 톡 쳐서 물방울을 떨어뜨려 보세요.';
     }
   }, 1500);
 };
 
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
+  const dpr = Math.min(devicePixelRatio || 1, 1.75);
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
-  initSim(false);
-  initBubbles();
+  W = innerWidth / innerHeight * H;
+  D = +depthEl.value * W;
+  EYE = 1.35 * H;
+  R = 0.5 * Math.hypot(W, H, D) * 1.05;
+  initSamples();
 }
 addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(resize, 150); });
 resize();
-kind = +kindEl.value; initBubbles(); save();
+save();
 
 // =====================================================================
 //  Main loop
 // =====================================================================
-const t0 = performance.now();
-let last = t0, demoT = 0;
+let last = performance.now(), tAll = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dtF = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
-  const t = (now - t0) / 1000;
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; tAll += dt;
 
-  // liquid frame: gx = sideways push (+ right), gy = pull toward the screen bottom
-  const s = +sens.value;
-  let fx = fSlow[0] + s * (f[0] - fSlow[0]);
-  let fy = fSlow[1] + s * (f[1] - fSlow[1]);
-  if (invx.checked) fx = -fx;
-  let gx = -fx, gy = fy;
-  if (!sensorAlive) {
-    gx = 0; gy = 9.81;
-    if (!running) gx = Math.sin(t * 1.3) * 1.2;                  // idle demo sway behind the start screen
+  // effective "up" the water feels, in device coordinates
+  let up;
+  if (sensorAlive) {
+    const s = +sens.value;
+    up = [fSlow[0] + s * (f[0] - fSlow[0]), fSlow[1] + s * (f[1] - fSlow[1]), fSlow[2] + s * (f[2] - fSlow[2])];
+  } else {
+    if (!running) demo.roll = Math.sin(tAll * 0.9) * 0.35;
+    demo.roll += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * dt * 1.5;
+    demo.pitch += ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * dt * 1.5;
+    const r = demo.roll, p = demo.pitch;
+    up = [-Math.sin(r) * Math.cos(p), Math.cos(r) * Math.cos(p), Math.sin(p)];
   }
-  gx += dragF * 6 + ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * 3.5;
-  gy = Math.max(3.0, gy);                                        // phone flat/upside down: keep the bottom as "down"
-  gx = Math.max(-1.1 * gy, Math.min(1.1 * gy, gx));
-  const gl_ = Math.hypot(gx, gy); gdir = [gx / gl_, -gy / gl_];
+  const g = Math.max(1e-3, len(up)), target = norm(up);
 
-  // keep the CFL number < 0.6 whatever the frame time
-  const cfl = Math.sqrt(gy * Heff) / dx;
-  const sub = Math.max(1, Math.ceil(dtF * cfl / 0.6)), dt = dtF / sub;
-  const dmp = Math.pow(1 - (0.0035 - 0.003 * (+damp.value)), 600 * dt);
-  for (let n = 0; n < sub; n++) step(dt, gx, gy, dmp);
-  for (let i = 0; i < N; i++) h[i] = Math.max(0.002, Math.min(S * 0.995, h[i]));
-  moveBubbles(dtF, t);
-  draw(t);
+  // fundamental slosh: damped spring on the surface normal (ω from the box size and gravity)
+  const L = Math.max(W, D, 0.2), omega = Math.sqrt(9.81 / 0.3 * Math.PI / L * Math.min(1, g / 9.81)) ;
+  const zeta = 0.025 + 0.12 * (1 - +damp.value);
+  const sub = 4, h = dt / sub;
+  for (let i = 0; i < sub; i++) {
+    for (let k = 0; k < 3; k++) {
+      nVel[k] += (omega * omega * (target[k] - n[k]) - 2 * zeta * omega * nVel[k]) * h;
+      n[k] += nVel[k] * h;
+    }
+    n = norm(n);
+    const vd = dot(nVel, n); for (let k = 0; k < 3; k++) nVel[k] -= vd * n[k];
+  }
+  solvePlane();
+  updateTangents();
 
+  // ripples: road vibration, slosh-induced, and a slow ambient drip before start
+  const slosh = len(nVel);
+  if (vib.checked && sensorAlive && vibration > 0.3 && Math.random() < Math.min(0.7, vibration * 0.3))
+    rippleDrop((Math.random() - 0.5) * 2 * R * 0.6, (Math.random() - 0.5) * 2 * R * 0.6, 0.012, Math.min(0.012, 0.004 * vibration));
+  if (slosh > 0.6 && Math.random() < 0.3)
+    rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.015, 0.006 * Math.min(3, slosh));
+  if (!running && Math.random() < 0.02) rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.02, 0.04);
+  const rsub = Math.max(1, Math.ceil(dt * 0.55 / (2 * R / M) / 0.45));
+  for (let i = 0; i < rsub; i++) rippleStep(dt / rsub);
+
+  draw();
   if (showhud.checked && sensorAlive)
-    $('hud').textContent = `옆 ${(gx / 9.81).toFixed(2)} g\n아래 ${(gy / 9.81).toFixed(2)} g`;
+    $('hud').textContent = `up  ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}\n진동 ${vibration.toFixed(2)}`;
 }
 
-function draw(t) {
+function draw() {
   gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.bindTexture(gl.TEXTURE_2D, surfTex);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, 1, gl.RED, gl.FLOAT, h);
-
-  gl.disable(gl.BLEND);
-  gl.useProgram(liquid.p);
-  const U = liquid.U;
+  gl.bindTexture(gl.TEXTURE_2D, ripTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, M, M, gl.RED, gl.FLOAT, rh);
+  gl.useProgram(prog);
   gl.uniform2f(U.uRes, canvas.width, canvas.height);
-  gl.uniform1f(U.uS, S); gl.uniform1f(U.uW, W); gl.uniform1f(U.uTime, t);
-  gl.uniform1f(U.uFoam, KIND[kind].foam);
-  gl.uniform1i(U.uKind, kind);
-  gl.uniform2f(U.uGdir, gdir[0], gdir[1]);
-  gl.uniform1i(U.uSurf, 0);
-  gl.bindVertexArray(emptyVAO);
+  gl.uniform3f(U.uBox, W, H, D);
+  gl.uniform1f(U.uEye, EYE);
+  gl.uniform3fv(U.uN, n); gl.uniform3fv(U.uT1, t1); gl.uniform3fv(U.uT2, t2);
+  // light comes from the real ceiling: tilt it a little so highlights aren't dead centre
+  const lt = norm([n[0] * 0.9 + 0.25, n[1] * 0.9 + 0.2, n[2] * 0.9 + 0.35]);
+  gl.uniform3fv(U.uLight, lt);
+  gl.uniform1f(U.uC, c); gl.uniform1f(U.uR, R); gl.uniform1f(U.uAmp, 1.0);
+  gl.uniform1i(U.uRip, 0);
+  gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-  const n = KIND[kind].bubbles;
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.useProgram(bubP.p);
-  gl.uniform1f(bubP.U.uS, S); gl.uniform1f(bubP.U.uW, W); gl.uniform1f(bubP.U.uH, canvas.height);
-  gl.uniform3fv(bubP.U.uTint, KIND[kind].tint);
-  gl.bindVertexArray(bubVAO);
-  gl.bindBuffer(gl.ARRAY_BUFFER, bubBuf);
-  gl.bufferSubData(gl.ARRAY_BUFFER, 0, bub, 0, n * 3);
-  gl.drawArrays(gl.POINTS, 0, n);
 }
 requestAnimationFrame(frame);
 })();
