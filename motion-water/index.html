@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b2a3a">
+<title>물결 — 멀미 완화 물 시뮬레이터</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b2a3a; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    color: #e8f4f8; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; background: rgba(6, 24, 34, .82); text-align: center; padding: 24px; }
+  #overlay h1 { margin: 0; font-size: 28px; font-weight: 700; }
+  #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .85; font-size: 15px; }
+  button { font: inherit; border: 0; border-radius: 999px; padding: 14px 28px; font-size: 17px;
+    font-weight: 600; background: #4fc3e8; color: #04202c; cursor: pointer; }
+  #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
+    width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35);
+    color: #fff; font-size: 22px; display: none; }
+  #panel { position: fixed; left: 12px; right: 12px; bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px));
+    background: rgba(4, 22, 32, .92); border-radius: 18px; padding: 16px 18px; display: none;
+    font-size: 15px; max-width: 420px; margin: 0 auto; }
+  #panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
+  #panel input[type=range] { flex: 1; }
+  #panel .row { display: flex; gap: 8px; margin-top: 12px; }
+  #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #1f4d63; color: #e8f4f8; }
+  #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
+    font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.75); text-shadow: 0 1px 2px #000;
+    display: none; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+
+<div id="overlay">
+  <h1>🌊 물결</h1>
+  <p>휴대폰의 가속도 센서로 차의 가속·감속·회전을 감지해서, 쟁반 위의 물이 실제처럼 출렁이는 모습을 보여줘요.
+     눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰 멀미를 줄이는 데 도움을 주려는 앱이에요.</p>
+  <p style="font-size:13px;opacity:.65">화면 위쪽 = 차의 진행 방향. 휴대폰을 평소처럼 들고 보세요.</p>
+  <button id="start">시작하기</button>
+</div>
+
+<button id="gear" aria-label="설정">⚙︎</button>
+<div id="panel">
+  <label>민감도 <input id="sens" type="range" min="0.3" max="3" step="0.1" value="1.2"><span id="sensv">1.2</span></label>
+  <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+  <label>좌우 반전 <input id="invx" type="checkbox"></label>
+  <label>앞뒤 반전 <input id="invy" type="checkbox"></label>
+  <label>센서 값 표시 <input id="showhud" type="checkbox"></label>
+  <div class="row">
+    <button id="calib">기준 재설정</button>
+    <button id="reset">물 잔잔하게</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+// ---------- Simulation grid (linearised shallow-water equations, staggered grid) ----------
+const G = 1.0;          // simulation gravity
+const H0 = 1.0;         // rest depth
+const DT = 0.45;        // time step (CFL = sqrt(G*H0)*DT/dx = 0.45)
+const SUBSTEPS = 4;
+const FORCE_PER_G = 0.012;  // horizontal force (sim units) per 1 g of vehicle acceleration
+const FORCE_MAX = 0.016;
+
+let NX, NY, h, u, v;    // h: NX*NY, u: (NX+1)*NY, v: NX*(NY+1)
+
+function initGrid() {
+  const aspect = innerWidth / innerHeight;
+  NY = 110;
+  NX = Math.max(30, Math.round(NY * aspect));
+  h = new Float32Array(NX * NY).fill(H0);
+  u = new Float32Array((NX + 1) * NY);
+  v = new Float32Array(NX * (NY + 1));
+  initRender();
+  initFoam();
+}
+
+function step(fx, fy, damp) {
+  // velocities (walls: boundary faces stay 0)
+  for (let j = 0; j < NY; j++) {
+    const row = j * (NX + 1), hr = j * NX;
+    for (let i = 1; i < NX; i++) {
+      const k = row + i;
+      u[k] = (u[k] + DT * (-G * (h[hr + i] - h[hr + i - 1]) + fx)) * damp;
+    }
+  }
+  for (let j = 1; j < NY; j++) {
+    const row = j * NX;
+    for (let i = 0; i < NX; i++) {
+      const k = row + i;
+      v[k] = (v[k] + DT * (-G * (h[k] - h[k - NX]) + fy)) * damp;
+    }
+  }
+  // height (mass-conserving divergence)
+  for (let j = 0; j < NY; j++) {
+    const ur = j * (NX + 1), hr = j * NX;
+    for (let i = 0; i < NX; i++) {
+      const k = hr + i;
+      h[k] -= DT * H0 * ((u[ur + i + 1] - u[ur + i]) + (v[k + NX] - v[k]));
+    }
+  }
+}
+
+// ---------- Rendering ----------
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const off = document.createElement('canvas');
+const octx = off.getContext('2d');
+const RS = 3;           // render pixels per grid cell
+let RW, RHt, img, hp;   // offscreen size, ImageData, per-pixel height
+
+function initRender() {
+  RW = NX * RS; RHt = NY * RS;
+  off.width = RW; off.height = RHt;
+  img = octx.createImageData(RW, RHt);
+  hp = new Float32Array(RW * RHt);
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+}
+
+function sampleH(gx, gy) {
+  if (gx < 0) gx = 0; if (gy < 0) gy = 0;
+  if (gx > NX - 1.001) gx = NX - 1.001; if (gy > NY - 1.001) gy = NY - 1.001;
+  const i = gx | 0, j = gy | 0, tx = gx - i, ty = gy - j, k = j * NX + i;
+  const a = h[k] + (h[k + 1] - h[k]) * tx;
+  const b = h[k + NX] + (h[k + NX + 1] - h[k + NX]) * tx;
+  return a + (b - a) * ty;
+}
+
+function render() {
+  // 1. upsample height field
+  for (let y = 0; y < RHt; y++) {
+    const gy = (y + 0.5) / RS - 0.5;
+    for (let x = 0; x < RW; x++) hp[y * RW + x] = sampleH((x + 0.5) / RS - 0.5, gy);
+  }
+  // 2. shade: refracted tile floor + depth absorption + specular sky
+  const d = img.data;
+  const SLOPE = 260;            // visual exaggeration of surface slope
+  const REFR = 26;              // refraction offset in render px
+  const TILE = 13 * RS;
+  const lx = -0.45, ly = -0.6, lz = 0.66; // light direction (normalised-ish)
+  const hx = lx, hy = ly, hz = lz + 1, hl = Math.hypot(hx, hy, hz);
+  const hnx = hx / hl, hny = hy / hl, hnz = hz / hl;
+  for (let y = 0; y < RHt; y++) {
+    const y0 = y > 0 ? y - 1 : y, y1 = y < RHt - 1 ? y + 1 : y;
+    for (let x = 0; x < RW; x++) {
+      const x0 = x > 0 ? x - 1 : x, x1 = x < RW - 1 ? x + 1 : x;
+      const p = y * RW + x;
+      const gx = (hp[y * RW + x1] - hp[y * RW + x0]) * SLOPE;
+      const gy = (hp[y1 * RW + x] - hp[y0 * RW + x]) * SLOPE;
+      const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+      const nx = -gx * inv, ny = -gy * inv, nz = inv;
+      const depth = Math.max(0, hp[p]);
+
+      // tile floor seen through refraction
+      const bx = x + nx * REFR * depth, by = y + ny * REFR * depth;
+      let fx = (bx / TILE) % 1, fy = (by / TILE) % 1;
+      if (fx < 0) fx += 1; if (fy < 0) fy += 1;
+      const grout = (fx < 0.05 || fy < 0.05) ? 0.72 : 1.0;
+      let r = 215 * grout, g = 235 * grout, b = 240 * grout;
+
+      // caustic-ish brightening where surface is convex
+      const lap = (hp[y * RW + x0] + hp[y * RW + x1] + hp[y0 * RW + x] + hp[y1 * RW + x] - 4 * hp[p]);
+      const caus = Math.max(-0.25, Math.min(0.5, -lap * 900));
+      r *= 1 + caus * 0.5; g *= 1 + caus * 0.5; b *= 1 + caus * 0.4;
+
+      // absorption by water depth (deeper = bluer/darker)
+      const vis = Math.max(0, H0 + (depth - H0) * 1.8);   // exaggerate depth differences
+      const t = Math.exp(-1.6 * vis);
+      r = r * t + 4 * (1 - t);
+      g = g * t + 58 * (1 - t);
+      b = b * t + 98 * (1 - t);
+
+      // reflections
+      const fres = 0.04 + 0.5 * Math.pow(1 - nz, 2);
+      const spec = Math.pow(Math.max(0, nx * hnx + ny * hny + nz * hnz), 90) * 255;
+      r += (200 - r) * fres + spec; g += (230 - g) * fres + spec; b += (255 - b) * fres + spec;
+
+      // tray edge shading
+      const ex = Math.min(x, RW - 1 - x), ey = Math.min(y, RHt - 1 - y);
+      const e = Math.min(ex, ey);
+      if (e < 10) { const s = 0.55 + 0.045 * e; r *= s; g *= s; b *= s; }
+
+      const q = p * 4;
+      d[q] = r; d[q + 1] = g; d[q + 2] = b; d[q + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+  drawFoam();
+}
+
+// ---------- Floating specks (advected by the flow, make motion easy to read) ----------
+let foam = [];
+function initFoam() {
+  foam = [];
+  for (let n = 0; n < 45; n++) foam.push({ x: Math.random() * NX, y: Math.random() * NY, r: 0.6 + Math.random() * 1.2 });
+}
+function velAt(x, y) {
+  const i = Math.min(NX, Math.max(0, Math.round(x))), j = Math.min(NY - 1, Math.max(0, y | 0));
+  const i2 = Math.min(NX - 1, Math.max(0, x | 0)), j2 = Math.min(NY, Math.max(0, Math.round(y)));
+  return [u[j * (NX + 1) + i], v[j2 * NX + i2]];
+}
+function moveFoam() {
+  for (const f of foam) {
+    const [vx, vy] = velAt(f.x, f.y);
+    f.x += vx * DT * SUBSTEPS * 1.6 + (Math.random() - 0.5) * 0.02;
+    f.y += vy * DT * SUBSTEPS * 1.6 + (Math.random() - 0.5) * 0.02;
+    if (f.x < 0.5) f.x = 0.5; if (f.x > NX - 0.5) f.x = NX - 0.5;
+    if (f.y < 0.5) f.y = 0.5; if (f.y > NY - 0.5) f.y = NY - 0.5;
+  }
+}
+function drawFoam() {
+  const sx = canvas.width / NX, sy = canvas.height / NY;
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  for (const f of foam) {
+    ctx.beginPath();
+    ctx.arc(f.x * sx, f.y * sy, f.r * sx * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ---------- Sensors ----------
+// Everything in device coordinates (x: right, y: top of phone, z: out of screen), m/s^2.
+const grav = [0, 9.81, 0];      // low-passed accelerationIncludingGravity (points "up")
+let gravInit = false;
+const acc = [0, 0, 0];          // smoothed linear acceleration
+let lastT = 0, sensorAlive = false;
+let lat = 0, lon = 0;           // pseudo-force on the water in m/s^2 (lat: right+, lon: forward+)
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+function onMotion(e) {
+  const ig = e.accelerationIncludingGravity;
+  if (!ig || ig.x == null) return;
+  sensorAlive = true;
+  const now = performance.now();
+  const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
+  lastT = now;
+  const f = [ig.x, ig.y, ig.z];
+
+  if (!gravInit) { grav[0] = f[0]; grav[1] = f[1]; grav[2] = f[2]; gravInit = true; }
+  const ag = 1 - Math.exp(-dt / 0.9);
+  for (let k = 0; k < 3; k++) grav[k] += (f[k] - grav[k]) * ag;
+
+  let a;
+  const la = e.acceleration;
+  if (la && la.x != null) a = [la.x, la.y, la.z];
+  else a = [f[0] - grav[0], f[1] - grav[1], f[2] - grav[2]];
+
+  const aa = 1 - Math.exp(-dt / 0.12);   // smooth out road vibration
+  for (let k = 0; k < 3; k++) acc[k] += (a[k] - acc[k]) * aa;
+
+  // Horizontal frame: "down" = -gravity; right = device x projected; forward = right × down
+  const down = norm([-grav[0], -grav[1], -grav[2]]);
+  const ex = [1, 0, 0], exd = dot(ex, down);
+  const right = norm([ex[0] - exd * down[0], ex[1] - exd * down[1], ex[2] - exd * down[2]]);
+  const fwd = cross(right, down);
+
+  // Water feels the opposite of the vehicle's acceleration (inertia)
+  lat = -dot(acc, right);
+  lon = -dot(acc, fwd);
+}
+
+// ---------- Touch / mouse fallback (also a demo on desktop) ----------
+let drag = null, dragF = [0, 0];
+canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; });
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  dragF = [(e.clientX - drag[0]) / innerWidth * 2, (e.clientY - drag[1]) / innerHeight * 2];
+});
+addEventListener('pointerup', () => { drag = null; dragF = [0, 0]; });
+const keys = {};
+addEventListener('keydown', e => keys[e.key] = true);
+addEventListener('keyup', e => keys[e.key] = false);
+
+// ---------- UI ----------
+const $ = id => document.getElementById(id);
+const settings = JSON.parse(localStorage.getItem('mw-settings') || '{}');
+const sens = $('sens'), damp = $('damp'), invx = $('invx'), invy = $('invy'), showhud = $('showhud');
+if (settings.sens) sens.value = settings.sens;
+if (settings.damp != null) damp.value = settings.damp;
+invx.checked = !!settings.invx; invy.checked = !!settings.invy; showhud.checked = !!settings.hud;
+function save() {
+  $('sensv').textContent = (+sens.value).toFixed(1);
+  $('hud').style.display = showhud.checked ? 'block' : 'none';
+  localStorage.setItem('mw-settings', JSON.stringify({
+    sens: sens.value, damp: damp.value, invx: invx.checked, invy: invy.checked, hud: showhud.checked }));
+}
+[sens, damp, invx, invy, showhud].forEach(el => el.addEventListener('input', save));
+save();
+$('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+$('calib').onclick = () => { gravInit = false; acc.fill(0); };
+$('reset').onclick = () => { h.fill(H0); u.fill(0); v.fill(0); };
+
+let wakeLock = null;
+async function keepAwake() {
+  try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+
+let running = false;
+$('start').onclick = async () => {
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try { await DeviceMotionEvent.requestPermission(); } catch (_) {}   // iOS
+  }
+  addEventListener('devicemotion', onMotion);
+  keepAwake();
+  try { screen.orientation && screen.orientation.lock && screen.orientation.lock('portrait').catch(() => {}); } catch (_) {}
+  $('overlay').style.display = 'none';
+  $('gear').style.display = 'block';
+  running = true;
+  setTimeout(() => {
+    if (!sensorAlive) {
+      const hud = $('hud'); hud.style.display = 'block';
+      hud.textContent = '가속도 센서를 찾지 못했어요.\n화면을 드래그(또는 방향키)해서 물을 움직여 보세요.';
+    }
+  }, 1500);
+};
+
+addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(initGrid, 200); });
+
+// ---------- Main loop ----------
+function frame() {
+  requestAnimationFrame(frame);
+  const s = +sens.value;
+  let gx = (invx.checked ? -lat : lat) / 9.81 * s;
+  let gy = (invy.checked ? -lon : lon) / 9.81 * s;   // forward = screen up
+  // manual input
+  gx += dragF[0] * 0.6 + ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * 0.5;
+  gy -= dragF[1] * 0.6 + ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * 0.5;
+
+  let fx = gx * FORCE_PER_G, fy = -gy * FORCE_PER_G;  // screen y grows downward
+  const m = Math.hypot(fx, fy);
+  if (m > FORCE_MAX) { fx *= FORCE_MAX / m; fy *= FORCE_MAX / m; }
+
+  const dmp = 0.990 + 0.0095 * (+damp.value);   // per substep
+  for (let n = 0; n < SUBSTEPS; n++) step(fx, fy, dmp);
+  moveFoam();
+  render();
+
+  if (showhud.checked && sensorAlive) {
+    $('hud').textContent = `좌우 ${(lat / 9.81).toFixed(2)} g\n앞뒤 ${(lon / 9.81).toFixed(2)} g`;
+  }
+}
+
+initGrid();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
