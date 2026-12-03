@@ -54,6 +54,10 @@
   <label>상자 깊이 <input id="depth" type="range" min="0.25" max="1.0" step="0.05" value="0.6"></label>
   <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="2"><span id="sensv">2.0</span></label>
   <label>품질 <select id="quality"><option value="20">가볍게</option><option value="26" selected>보통</option><option value="32">고화질</option></select></label>
+  <label>물 색 <select id="color"><option value="sea" selected>바다</option><option value="emerald">에메랄드</option><option value="clear">맑은 물</option></select></label>
+  <label>배경 <select id="bg"><option value="beach" selected>바다 사진</option><option value="lake">호수 사진</option><option value="mine">내 사진</option><option value="plain">노을 하늘</option></select></label>
+  <input id="bgfile" type="file" accept="image/*" hidden>
+  <div class="row"><button id="bgpick">📷 내 사진으로 배경 바꾸기</button></div>
   <label>센서 값·속도 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
@@ -72,7 +76,34 @@ let U, V, Wf, PU, PV, PW, DU, DV, DW, S, T, DEN, rest = 0;
 let np = 0, P, VEL, r;
 let hs, hnx, hny, hnz, hFirst, hIds, pCell;
 
+// seed particles on a lattice and keep the lowest `fill` fraction along gravity: a perfectly level body of water.
+// Used at start, and again whenever the water comes to rest (so the resting surface is exactly level).
+let LAT = null;
+function seed(up, fill, keepCount) {
+  const sp = 2 * r;
+  if (!LAT) {
+    const pts = [];
+    for (let z = -D + r; z <= -r; z += sp)
+      for (let y = -H / 2 + r; y <= H / 2 - r; y += sp)
+        for (let x = -W / 2 + r; x <= W / 2 - r; x += sp) pts.push(x, y, z);
+    LAT = new Float32Array(pts);
+  }
+  const m = LAT.length / 3, order = new Uint32Array(m), key = new Float32Array(m);
+  for (let i = 0; i < m; i++) { order[i] = i; key[i] = LAT[i * 3] * up[0] + LAT[i * 3 + 1] * up[1] + LAT[i * 3 + 2] * up[2]; }
+  order.sort((a, b) => key[a] - key[b]);
+  if (!keepCount) { np = Math.round(m * fill); P = new Float32Array(np * 3); VEL = new Float32Array(np * 3); }
+  const jit = keepCount ? 0.05 : 0.2;
+  for (let i = 0; i < np; i++) {
+    const o = order[i];
+    P[i * 3] = LAT[o * 3] + (Math.random() - 0.5) * r * jit;
+    P[i * 3 + 1] = LAT[o * 3 + 1] + (Math.random() - 0.5) * r * jit;
+    P[i * 3 + 2] = LAT[o * 3 + 2] + (Math.random() - 0.5) * r * jit;
+  }
+  VEL.fill(0);
+}
+
 function init(c) {
+  LAT = null;
   W = c.W; H = c.H; D = c.D; h = c.h; inv = 1 / h;
   nx = Math.ceil(W * inv) + 2; ny = Math.ceil(H * inv) + 2; nz = Math.ceil(D * inv) + 2;
   N = nx * ny * nz; nxy = nx * ny;
@@ -86,23 +117,7 @@ function init(c) {
     S[i + nx * (j + ny * k)] = inside ? 1 : 0;
   }
   r = 0.3 * h;
-  // seed particles on a lattice, keep the lowest `fill` fraction along gravity
-  const sp = 2 * r, pts = [];
-  for (let z = -D + r; z <= -r; z += sp)
-    for (let y = -H / 2 + r; y <= H / 2 - r; y += sp)
-      for (let x = -W / 2 + r; x <= W / 2 - r; x += sp) pts.push(x, y, z);
-  const m = pts.length / 3, up = c.up, order = new Array(m);
-  for (let i = 0; i < m; i++) order[i] = i;
-  const pr = i => pts[i * 3] * up[0] + pts[i * 3 + 1] * up[1] + pts[i * 3 + 2] * up[2];
-  order.sort((a, b) => pr(a) - pr(b));
-  np = Math.round(m * c.fill);
-  P = new Float32Array(np * 3); VEL = new Float32Array(np * 3);
-  for (let i = 0; i < np; i++) {
-    const o = order[i];
-    P[i * 3] = pts[o * 3] + (Math.random() - 0.5) * r * 0.2;
-    P[i * 3 + 1] = pts[o * 3 + 1] + (Math.random() - 0.5) * r * 0.2;
-    P[i * 3 + 2] = pts[o * 3 + 2] + (Math.random() - 0.5) * r * 0.2;
-  }
+  np = 0; seed(c.up, c.fill);
   hs = 2.2 * r;
   hnx = Math.ceil(W / hs) + 1; hny = Math.ceil(H / hs) + 1; hnz = Math.ceil(D / hs) + 1;
   hFirst = new Int32Array(hnx * hny * hnz + 1); hIds = new Int32Array(np); pCell = new Int32Array(np);
@@ -141,18 +156,38 @@ function buildField(extra = 0) {
       }
     }
   }
-  // separable [1 2 1]/4 blur, clamped at the walls
-  const pass = (src, dst, stride, count, len) => {
+  blurFR(1 + extra);                              // extra passes: smoother glassy surface for water at rest
+}
+// separable [1 2 1]/4 blur, clamped at the walls
+function blurFR(times) {
+  const rxy = rx * ry;
+  const pass = (src, dst, stride, len) => {
     for (let a = 0; a < src.length; a++) {
       const c = Math.floor(a / stride) % len;
       const l = c > 0 ? src[a - stride] : src[a], r = c < len - 1 ? src[a + stride] : src[a];
       dst[a] = 0.25 * l + 0.5 * src[a] + 0.25 * r;
     }
   };
-  for (let n = 0; n <= extra; n++) {               // extra passes: smoother glassy surface for water at rest
-    pass(FR, TMP, 1, 0, rx); pass(TMP, FR, rx, 0, ry); pass(FR, TMP, rxy, 0, rz);
-    FR.set(TMP);
+  for (let n = 0; n < times; n++) { pass(FR, TMP, 1, rx); pass(TMP, FR, rx, ry); pass(FR, TMP, rxy, rz); FR.set(TMP); }
+}
+// the field of perfectly still water: everything below a flat plane ⟂ gravity, holding the same volume
+function levelField(u) {
+  let target = 0; for (let a = 0; a < FR.length; a++) if (FR[a] > 0.5) target++;   // same volume as the current water
+  const vs = W / rx, A = new Float32Array(FR.length);
+  const fill = s0 => {
+    for (let k = 0, a = 0; k < rz; k++) for (let j = 0; j < ry; j++) for (let i = 0; i < rx; i++, a++) {
+      const x = (i + 0.5) / rx * W - W / 2, y = (j + 0.5) / ry * H - H / 2, z = (k + 0.5) / rz * D - D;
+      const pl = (s0 - (x * u[0] + y * u[1] + z * u[2])) / vs;
+      A[a] = Math.max(0, Math.min(2, 0.5 + 0.4 * pl));
+    }
+  };
+  let lo = -1, hi = 1;
+  for (let it = 0; it < 30; it++) {
+    const mid = 0.5 * (lo + hi); fill(mid);
+    let n = 0; for (let a = 0; a < A.length; a++) if (A[a] > 0.5) n++;
+    if (n < target) lo = mid; else hi = mid;
   }
+  fill(0.5 * (lo + hi)); FR.set(A);
 }
 
 function integrate(dt, g) {
@@ -218,7 +253,7 @@ const FWD = new Int8Array([0,0,0, 1,0,0, -1,1,0, 0,1,0, 1,1,0, -1,-1,1, 0,-1,1, 
 // raises the low columns. Without this the particles can lock into a slightly sloped "pile".
 const LB = 24;
 let LMAX = new Float32Array(LB * LB), LCNT = new Int32Array(LB * LB), LBIN = new Int32Array(0);
-let steadyT = 0, steadySince = 0, prevG = null, asleep = false;
+let steadyT = 0, steadySince = 0, prevG = null, asleep = false, FADE = null, FLEV = null, fadeT0 = 0;
 function level(dt, g, steady) {
   const gl = Math.hypot(g[0], g[1], g[2]);
   if (gl < 1e-3) return;
@@ -517,7 +552,7 @@ function poke(p, dir, radius, strength) {
 onmessage = e => {
   const m = e.data;
   if (m.type === 'init') { init(m); postMessage({ type: 'ready', np }); return; }
-  if (m.type === 'poke') { poke(m.p, m.dir, m.radius, m.strength); steadyT = 0; asleep = false; return; }
+  if (m.type === 'poke') { poke(m.p, m.dir, m.radius, m.strength); steadyT = 0; asleep = false; FADE = null; return; }
   if (m.type === 'step') {
     const t0 = performance.now();
     const sub = m.sub, dt = m.dt / sub;
@@ -529,8 +564,18 @@ onmessage = e => {
     // real water at rest is perfectly still, but a particle pile on a slanted bottom keeps creeping.
     // so: phone still for 1 s -> damp the motion; ~3 s -> the water is asleep (no computing at all)
     // until the phone tilts/moves or the water is touched.
-    if (steadyT === 0) asleep = false;
-    if (asleep) { postMessage({ type: 'idle' }); return; }
+    if (steadyT === 0) { asleep = false; FADE = null; }
+    if (asleep) {
+      if (FADE) {                                  // crossfade the surface into the exactly level one
+        const t = Math.min(1, (tNow - fadeT0) / 600), k = t * t * (3 - 2 * t);
+        for (let a = 0; a < FR.length; a++) FR[a] = FADE[a] + (FLEV[a] - FADE[a]) * k;
+        if (t >= 1) FADE = null;
+        const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
+        postMessage({ type: 'pos', pos: out, field, spray, dims: [rx, ry, rz], ms: 0 }, [out.buffer, field.buffer, spray.buffer]);
+        return;
+      }
+      postMessage({ type: 'idle' }); return;
+    }
     const damp = steadyT > 1.0 ? Math.exp(-dt * Math.min(6, (steadyT - 1.0) * 3)) : 1;
     for (let s = 0; s < sub; s++) {
       for (let o = 0; o < np * 3; o += 3) { VEL[o] += m.g[0] * dt; VEL[o + 1] += m.g[1] * dt; VEL[o + 2] += m.g[2] * dt; }
@@ -554,7 +599,16 @@ onmessage = e => {
     }
     if (steadyT > 3.0 && !asleep) {
       let v2 = 0; for (let o = 0; o < np * 3; o++) v2 += VEL[o] * VEL[o];
-      if (v2 / np < 0.0004 || steadyT > 4.0) asleep = true;   // rms speed < 2 cm/s (screen-scale)
+      if (v2 / np < 0.0004 || steadyT > 4.0) {          // rms speed < 2 cm/s, or long enough
+        asleep = true;
+        // the particle pile can't settle perfectly flat by itself (it jams like sand), so lay the water
+        // down exactly perpendicular to gravity and crossfade to it.
+        buildField(4); FADE = new Float32Array(FR);
+        const gl = Math.hypot(m.g[0], m.g[1], m.g[2]) || 1;
+        seed([-m.g[0] / gl, -m.g[1] / gl, -m.g[2] / gl], 0, true);
+        buildField(4); levelField([-m.g[0] / gl, -m.g[1] / gl, -m.g[2] / gl]);
+        FLEV = new Float32Array(FR); FR.set(FADE); fadeT0 = tNow;
+      }
     }
     buildField(asleep ? 4 : steadyT > 1.5 ? Math.min(4, Math.floor((steadyT - 1.5) * 2)) : 0);
     const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
@@ -598,8 +652,10 @@ in vec2 vUV; out vec4 o;
 uniform sampler3D uF;
 uniform vec3 uBox, uVox, uLight;
 uniform float uEye, uIso;
-const vec3 ABSORB = vec3(1.9, 0.48, 0.27);
-const vec3 SCATTER = vec3(0.04, 0.20, 0.25);
+uniform vec3 ABSORB, SCATTER;                // water colour (absorption per unit length, in-scattered colour)
+uniform sampler2D uBg;                        // background photo, standing right behind the glass tank
+uniform vec2 uBgScale;                        // cover-fit of the photo onto the back wall
+uniform float uHasBg;
 const float IOR = 1.333;
 
 float fld(vec3 p) { return texture(uF, vec3(p.x / uBox.x + 0.5, p.y / uBox.y + 0.5, p.z / uBox.z + 1.0)).r; }
@@ -641,25 +697,29 @@ float march(vec3 ro, vec3 rd, float tmax, bool inside, float stepMul) {
   }
   return -1.0;
 }
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec3 tile(vec2 q) {
-  vec2 g = q / 0.085, f = fract(g), id = floor(g);
-  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-  vec3 base = vec3(0.90, 0.94, 0.95) * (0.95 + 0.06 * hash(id)) * (1.0 - 0.05 * smoothstep(0.06, 0.5, e));
-  return mix(vec3(0.60, 0.67, 0.70), base, smoothstep(0.025, 0.06, e));
+vec3 photo(vec2 q) {
+  if (uHasBg < 0.5) {                                     // no photo yet: soft sky-to-sea gradient
+    float y = clamp(q.y / uBox.y + 0.5, 0.0, 1.0);
+    vec3 c = mix(vec3(0.95, 0.55, 0.35), vec3(0.98, 0.80, 0.62), smoothstep(0.0, 0.35, y));
+    c = mix(c, vec3(0.32, 0.52, 0.85), smoothstep(0.35, 1.0, y));
+    return c * c;
+  }
+  vec2 uv = (q / uBox.xy) * uBgScale + 0.5;
+  vec3 c = texture(uBg, vec2(uv.x, 1.0 - uv.y)).rgb;
+  return c * c;                                           // sRGB-ish -> linear
 }
-vec3 faceN(int f) {
-  if (f == 0) return vec3(-1, 0, 0); if (f == 1) return vec3(1, 0, 0);
-  if (f == 2) return vec3(0, -1, 0); if (f == 3) return vec3(0, 1, 0);
-  if (f == 4) return vec3(0, 0, 1); return vec3(0, 0, -1);
-}
-vec3 shadeWall(vec3 p, int f) {
-  if (f == 5) return vec3(0.10, 0.12, 0.13);              // looking back out through the screen
-  vec2 q = f <= 1 ? p.zy : (f <= 3 ? p.xz : p.xy);
-  vec3 col = tile(q);
+vec3 shadeWall(vec3 p, vec3 rd, int f) {
+  // the tank is clear glass in front of a photo: follow the ray on to the photo plane at the back
+  vec2 q;
+  float dim = 1.0;
+  if (rd.z < -1e-4) { float k = (-uBox.z - p.z) / rd.z; q = p.xy + rd.xy * k; }
+  else { q = p.xy - rd.xy * 0.3; dim = 0.35; }            // looking back out through the screen
+  vec3 col = photo(q) * dim;
+  if (f <= 3) col *= 0.88;                                // seen through a side wall of the glass
+  // faint glass edges of the tank
   float a = uBox.x * 0.5 - abs(p.x), b = uBox.y * 0.5 - abs(p.y), c = min(-p.z, uBox.z + p.z);
-  col *= 0.6 + 0.4 * smoothstep(0.0, 0.12, max(min(a, b), min(max(a, b), c)));
-  col *= 0.62 + 0.45 * max(dot(faceN(f), uLight), 0.0);
+  float edge = max(min(a, b), min(max(a, b), c));
+  col += vec3(0.9, 0.95, 1.0) * 0.10 * (1.0 - smoothstep(0.0, 0.006, edge));
   return col;
 }
 vec3 absorb(vec3 col, float L) { vec3 tr = exp(-ABSORB * L); return col * tr + SCATTER * (1.0 - tr); }
@@ -667,7 +727,7 @@ vec3 secondary(vec3 ro, vec3 rd, bool inW) {
   int f; float tw = wallT(ro, rd, f);
   float t2 = march(ro, rd, tw, inW, 1.7);
   float wl = inW ? (t2 > 0.0 ? t2 : tw) : (t2 > 0.0 ? tw - t2 : 0.0);
-  return absorb(shadeWall(ro + rd * tw, f), wl);
+  return absorb(shadeWall(ro + rd * tw, rd, f), wl);
 }
 float spec(vec3 r) { float s = max(dot(r, uLight), 0.0); return pow(s, 700.0) * 3.0 + pow(s, 60.0) * 0.15; }
 float fres(float ci) { return 0.02 + 0.98 * pow(1.0 - ci, 5.0); }
@@ -680,7 +740,7 @@ void main() {
   float t = march(S, d, tw, inside, 0.8);
   vec3 col;
   if (t < 0.0) {
-    col = shadeWall(S + d * tw, f);
+    col = shadeWall(S + d * tw, d, f);
     if (inside) col = absorb(col, tw);
   } else {
     vec3 p = S + d * t;
@@ -702,8 +762,8 @@ void main() {
   // where the water touches the screen glass
   float fs = fld(vec3(S.xy, -0.004)) - uIso;
   col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.05) * 0.18;
-  col += vec3(1.0) * 0.03 * smoothstep(0.2, 1.0, vUV.y + (1.0 - vUV.x) * 0.3);   // screen glass sheen
-  o = vec4(pow(col, vec3(1.0 / 1.08)), 1.0);
+  col += vec3(1.0) * 0.006 * smoothstep(0.2, 1.0, vUV.y + (1.0 - vUV.x) * 0.3);   // screen glass sheen
+  o = vec4(sqrt(max(col, 0.0)), 1.0);              // linear -> sRGB-ish
 }`;
 
 function compile(type, src) {
@@ -883,11 +943,11 @@ addEventListener('pointerup', e => {
 
 // ---------------- UI ----------------
 const st = JSON.parse(localStorage.getItem('mw5') || '{}');
-for (const k of ['fill', 'depth', 'sens', 'quality']) if (st[k] != null) $(k).value = st[k];
+for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
 function saveSettings() {
   localStorage.setItem('mw5', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
-    quality: $('quality').value, hud: $('showhud').checked }));
+    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked }));
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
 }
@@ -895,6 +955,19 @@ let rebuildTimer = 0;
 function rebuild() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(resize, 250); }
 $('sens').addEventListener('input', saveSettings);
 $('showhud').addEventListener('input', saveSettings);
+$('color').addEventListener('input', saveSettings);
+$('bg').addEventListener('change', () => {
+  saveSettings();
+  if ($('bg').value === 'mine' && !localStorage.getItem('mw5bg')) $('bgfile').click();
+  loadBg();
+});
+$('bgfile').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('bg').value = 'mine'; saveSettings(); pickOwnPhoto(f);
+});
+$('bgpick').onclick = () => $('bgfile').click();
+if ($('bg').value === 'mine' && !localStorage.getItem('mw5bg')) $('bg').value = 'beach';
+setTimeout(loadBg, 0);
 for (const k of ['fill', 'depth', 'quality']) $(k).addEventListener('input', () => { saveSettings(); rebuild(); });
 $('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
 $('calib').onclick = () => { fInit = false; };
@@ -937,13 +1010,72 @@ addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTim
 resize();
 
 // ---------------- render ----------------
+// ---------------- water colour & background photo ----------------
+// absorption per unit length (1 unit = screen height): red is absorbed most, like real water, just stronger
+const WATER = {
+  sea:     { a: [18, 5.5, 2.6], s: [0.002, 0.045, 0.11] },  // deep ocean blue
+  emerald: { a: [16, 2.2, 4.0], s: [0.004, 0.09, 0.075] },  // tropical lagoon
+  clear:   { a: [2.0, 0.5, 0.3], s: [0.000, 0.012, 0.020] },  // a glass of water
+};
+const PHOTOS = {                                   // free photos (Unsplash licence), loaded on the phone
+  beach: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1280&q=80&fm=jpg&fit=max',
+  lake: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1280&q=80&fm=jpg&fit=max',
+};
+const bgTex = gl.createTexture();
+let bgAspect = 0, bgReq = 0;
+function setBgImage(img) {
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bgTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
+  gl.activeTexture(gl.TEXTURE0);
+  bgAspect = (img.naturalWidth || img.width) / (img.naturalHeight || img.height);
+}
+function loadBg() {
+  const which = $('bg').value, req = ++bgReq;
+  bgAspect = 0;                                    // gradient until the photo arrives (or if it can't load)
+  let src = PHOTOS[which];
+  if (which === 'mine') src = localStorage.getItem('mw5bg');
+  if (!src) return;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => { if (req === bgReq) setBgImage(img); };
+  img.onerror = () => { if (req === bgReq) $('hud').textContent = '배경 사진을 불러오지 못했어요 (인터넷 연결 확인)'; };
+  img.src = src;
+}
+function pickOwnPhoto(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    try { localStorage.setItem('mw5bg', cv.toDataURL('image/jpeg', 0.85)); } catch (e) { /* too big to keep */ }
+    bgReq++; setBgImage(cv);
+  };
+  img.src = url;
+}
+
 function draw(up) {
   const g = len(up) || 1;
   const L = norm([up[0] / g * 0.9 + 0.25, up[1] / g * 0.9 + 0.2, up[2] / g * 0.9 + 0.35]);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.useProgram(prog);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bgTex);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, fieldTex);
+  gl.uniform1i(U.uBg, 1);
+  gl.uniform1f(U.uHasBg, bgAspect > 0 ? 1 : 0);
+  {                                                // cover-fit the photo, slightly zoomed so the side views stay in it
+    const bA = W / H, iA = bgAspect || 1, z = 0.8;
+    gl.uniform2f(U.uBgScale, (iA > bA ? bA / iA : 1) * z, (iA > bA ? 1 : iA / bA) * z);
+  }
+  const wc = WATER[$('color').value] || WATER.sea;
+  gl.uniform3fv(U.ABSORB, wc.a); gl.uniform3fv(U.SCATTER, wc.s);
   gl.uniform1i(U.uF, 0);
   gl.uniform3f(U.uBox, W, H, D);
   gl.uniform3f(U.uVox, fieldDims[0] || 1, fieldDims[1] || 1, fieldDims[2] || 1);
