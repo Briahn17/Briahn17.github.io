@@ -5,29 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0a1820">
-<title>물결 — 멀미 완화 물 시뮬레이터</title>
+<meta name="theme-color" content="#0c0a08">
+<title>물결 — 휴대폰이 컵이 되는 멀미 완화 앱</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0a1820; overflow: hidden;
+  html, body { margin: 0; height: 100%; background: #0c0a08; overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-    color: #e8f4f8; touch-action: none; user-select: none; -webkit-user-select: none; }
+    color: #f6efe4; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 18px; background: rgba(6, 20, 28, .78); text-align: center; padding: 24px; }
+    justify-content: center; gap: 18px; background: rgba(12, 10, 8, .72); text-align: center; padding: 24px; }
   #overlay h1 { margin: 0; font-size: 28px; font-weight: 700; }
-  #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .85; font-size: 15px; }
+  #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .88; font-size: 15px; }
   button { font: inherit; border: 0; border-radius: 999px; padding: 14px 28px; font-size: 17px;
-    font-weight: 600; background: #4fc3e8; color: #04202c; cursor: pointer; }
-  #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
-    width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.4);
+    font-weight: 600; background: #f2b632; color: #2a1802; cursor: pointer; }
+  #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
+    width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35);
     color: #fff; font-size: 22px; display: none; }
-  #panel { position: fixed; left: 12px; right: 12px; bottom: max(70px, calc(env(safe-area-inset-bottom) + 70px));
-    background: rgba(4, 18, 26, .93); border-radius: 18px; padding: 16px 18px; display: none;
+  #panel { position: fixed; left: 12px; right: 12px; top: max(70px, calc(env(safe-area-inset-top) + 70px));
+    background: rgba(18, 14, 10, .93); border-radius: 18px; padding: 16px 18px; display: none;
     font-size: 15px; max-width: 420px; margin: 0 auto; }
   #panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
   #panel input[type=range] { flex: 1; }
+  #panel select { font: inherit; padding: 4px 8px; border-radius: 8px; }
   #panel .row { display: flex; gap: 8px; margin-top: 12px; }
-  #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #1f4d63; color: #e8f4f8; }
+  #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #4a3720; color: #f6efe4; }
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
     font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.8); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
@@ -38,422 +39,322 @@
 <div id="hud"></div>
 
 <div id="overlay">
-  <h1>🌊 물결</h1>
-  <p>휴대폰의 가속도 센서로 차의 가속·감속·회전을 감지해서, 수조 속 물이 실제처럼 출렁이는 모습을 보여줘요.
-     눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰 멀미를 줄이는 데 도움을 주려는 앱이에요.</p>
-  <p style="font-size:13px;opacity:.65">화면 위쪽(수조 안쪽) = 차의 진행 방향. 화면을 톡 치면 물방울이 떨어져요.</p>
+  <h1>🍺 물결</h1>
+  <p>휴대폰이 그대로 컵이 돼요. 기울이면 안의 음료가 수평을 유지하고,
+     차가 회전하거나 흔들리면 실제처럼 출렁여요. 눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰
+     멀미를 줄이는 데 도움을 주려는 앱이에요.</p>
+  <p style="font-size:13px;opacity:.65">화면을 톡 치면 출렁, 설정(⚙︎)에서 맥주·물·콜라를 고를 수 있어요.</p>
   <button id="start">시작하기</button>
 </div>
 
 <button id="gear" aria-label="설정">⚙︎</button>
 <div id="panel">
-  <label>민감도 <input id="sens" type="range" min="0.3" max="3" step="0.1" value="1.2"><span id="sensv">1.2</span></label>
+  <label>음료 <select id="kind"><option value="0">맥주</option><option value="1">물</option><option value="2">콜라</option></select></label>
+  <label>양 <input id="fill" type="range" min="0.3" max="0.85" step="0.01" value="0.68"></label>
+  <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="1.8"><span id="sensv">1.8</span></label>
   <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-  <label>노면 진동 물결 <input id="vib" type="checkbox" checked></label>
   <label>좌우 반전 <input id="invx" type="checkbox"></label>
-  <label>앞뒤 반전 <input id="invy" type="checkbox"></label>
   <label>센서 값 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
-    <button id="reset">물 잔잔하게</button>
+    <button id="reset">잔잔하게</button>
   </div>
 </div>
 
 <script>
 (() => {
 'use strict';
+const $ = id => document.getElementById(id);
 
 // =====================================================================
-//  Physics: linearised shallow-water equations on a staggered grid (CPU)
-//  The grid is uploaded every frame as a height texture for the GPU.
+//  Physics — the screen is the side of a glass.
+//  1D shallow-water sloshing along screen x, driven by the real gravity +
+//  vehicle acceleration projected onto the screen plane. Units: metres.
 // =====================================================================
-const G = 1.0, H0 = 1.0, DT = 0.45, SUBSTEPS = 4;
-const FORCE_PER_G = 0.012, FORCE_MAX = 0.016;
+const S = 0.42;                 // the screen height represents a 42 cm tall glass (slower, bigger sloshes)
+const N = 110;                  // columns
+let W, dx, Heff;                // glass width, cell width, effective depth for wave speed
+let h = new Float32Array(N), u = new Float32Array(N + 1);
+let fill = 0.68;
 
-// Tank in world units: x across, z along (−z = far end = forward), y up
-const TANK = { hw: 0.5, hl: 0.78, depth: 0.34, level: 0.17, amp: 0.17 };
-const NX = 72, NZ = Math.round(NX * TANK.hl / TANK.hw);
-
-const h = new Float32Array(NX * NZ).fill(H0);
-const u = new Float32Array((NX + 1) * NZ);
-const v = new Float32Array(NX * (NZ + 1));
-
-function step(fx, fz, damp) {
-  for (let j = 0; j < NZ; j++) {
-    const row = j * (NX + 1), hr = j * NX;
-    for (let i = 1; i < NX; i++) {
-      const k = row + i;
-      u[k] = (u[k] + DT * (-G * (h[hr + i] - h[hr + i - 1]) + fx)) * damp;
-    }
-  }
-  for (let j = 1; j < NZ; j++) {
-    const row = j * NX;
-    for (let i = 0; i < NX; i++) {
-      const k = row + i;
-      v[k] = (v[k] + DT * (-G * (h[k] - h[k - NX]) + fz)) * damp;
-    }
-  }
-  for (let j = 0; j < NZ; j++) {
-    const ur = j * (NX + 1), hr = j * NX;
-    for (let i = 0; i < NX; i++) {
-      const k = hr + i;
-      h[k] -= DT * H0 * ((u[ur + i + 1] - u[ur + i]) + (v[k + NX] - v[k]));
-    }
-  }
+function initSim(keep) {
+  W = S * innerWidth / innerHeight;
+  dx = W / N;
+  Heff = W / Math.PI * 0.9;     // deep-water dispersion: fundamental mode behaves like depth ~ W/π
+  if (!keep) { h.fill(fill * S); u.fill(0); }
 }
 
-// Add a drop (mass-conserving: dip in the middle, ring around)
-function drop(gx, gz, radius, strength) {
-  const r = Math.ceil(radius * 2.2);
-  for (let j = Math.max(0, (gz | 0) - r); j < Math.min(NZ, (gz | 0) + r + 1); j++)
-    for (let i = Math.max(0, (gx | 0) - r); i < Math.min(NX, (gx | 0) + r + 1); i++) {
-      const d2 = ((i - gx) ** 2 + (j - gz) ** 2) / (radius * radius);
-      h[j * NX + i] -= strength * (1 - d2) * Math.exp(-d2);
-    }
+function setFill(f) {
+  const target = f * S;
+  let mean = 0; for (let i = 0; i < N; i++) mean += h[i]; mean /= N;
+  for (let i = 0; i < N; i++) h[i] += target - mean;
+  fill = f;
 }
 
+function step(dt, gx, gy, damp) {
+  for (let i = 1; i < N; i++) u[i] = (u[i] + dt * (-gy * (h[i] - h[i - 1]) / dx + gx)) * damp;
+  // a little viscosity so grid-scale noise dies out
+  for (let i = 1; i < N; i++) u[i] += 0.04 * ((u[i + 1] || 0) - 2 * u[i] + (u[i - 1] || 0));
+  u[0] = u[N] = 0;
+  for (let i = 0; i < N; i++) h[i] -= dt * Heff * (u[i + 1] - u[i]) / dx;
+}
+const surfaceAt = x => {
+  const g = Math.min(N - 1.001, Math.max(0, x / dx - 0.5)), i = g | 0, t = g - i;
+  return h[i] + (h[i + 1] - h[i]) * t;
+};
+
 // =====================================================================
-//  WebGL2 renderer
+//  WebGL2
 // =====================================================================
-const canvas = document.getElementById('c');
-const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+const canvas = $('c');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: true });
 if (!gl) {
-  document.getElementById('overlay').innerHTML =
-    '<h1>😢</h1><p>이 브라우저는 WebGL2를 지원하지 않아요. 최신 Safari나 Chrome에서 열어 주세요.</p>';
+  $('overlay').innerHTML = '<h1>😢</h1><p>이 브라우저는 WebGL2를 지원하지 않아요. 최신 Safari나 Chrome에서 열어 주세요.</p>';
   return;
 }
 
-const COMMON = `#version 300 es
+const LIQUID_FS = `#version 300 es
 precision highp float;
-uniform sampler2D uH;
-uniform vec4 uTank;      // halfW, halfL, depth, level
-uniform float uAmp;
-uniform vec2 uTexel;
-uniform vec3 uCam;
-const vec3 SUN = normalize(vec3(0.35, 1.0, -0.5));
-const vec3 ABSORB = vec3(3.4, 1.05, 0.7);
-const vec3 SCATTER = vec3(0.02, 0.17, 0.24);
+uniform vec2 uRes;
+uniform float uS, uW, uTime, uFoam;
+uniform int uKind;               // 0 beer, 1 water, 2 cola
+uniform vec2 uGdir;              // unit gravity direction on screen (y up)
+uniform sampler2D uSurf;
+out vec4 o;
 
-vec2 toUV(vec2 xz) { return vec2(xz.x / (2.0 * uTank.x) + 0.5, xz.y / (2.0 * uTank.y) + 0.5); }
-float hAt(vec2 xz) { return max(0.004, uTank.w + (texture(uH, toUV(xz)).r - 1.0) * uAmp); }
-vec3 normalAt(vec2 xz) {
-  float ex = 2.0 * uTank.x * uTexel.x, ez = 2.0 * uTank.y * uTexel.y;
-  float dx = (hAt(xz + vec2(ex, 0.0)) - hAt(xz - vec2(ex, 0.0))) / (2.0 * ex);
-  float dz = (hAt(xz + vec2(0.0, ez)) - hAt(xz - vec2(0.0, ez))) / (2.0 * ez);
-  return normalize(vec3(-dx, 1.0, -dz));
-}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec3 tile(vec2 c) {
-  vec2 g = c / 0.075, f = fract(g), id = floor(g);
-  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-  float grout = smoothstep(0.035, 0.08, e);
-  vec3 base = vec3(0.88, 0.93, 0.95) * (0.93 + 0.09 * hash(id));
-  base *= 1.0 - 0.06 * smoothstep(0.08, 0.5, e);       // slight glaze bevel
-  return mix(vec3(0.50, 0.58, 0.62), base, grout);
+vec2 hash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
 }
-vec3 sky(vec3 d) {
-  float t = clamp(d.y, 0.0, 1.0);
-  vec3 c = mix(vec3(0.80, 0.87, 0.95), vec3(0.30, 0.50, 0.80), pow(t, 0.55));
-  c += vec3(1.0, 0.96, 0.88) * pow(max(dot(d, SUN), 0.0), 10.0) * 0.35;
-  return c;
-}
-// light focusing from surface curvature (cheap caustics)
-float caustic(vec3 p) {
-  float s = hAt(p.xz) - p.y;
-  if (s <= 0.0) return 1.0;
-  vec2 q = p.xz + SUN.xz / SUN.y * s * 0.75;
-  float e = 2.0 * uTank.x * uTexel.x * 1.2;
-  float c = hAt(q);
-  float lap = hAt(q + vec2(e, 0.0)) + hAt(q - vec2(e, 0.0)) + hAt(q + vec2(0.0, e)) + hAt(q - vec2(0.0, e)) - 4.0 * c;
-  float k = -lap / (e * e) * s * 0.6;
-  return clamp(1.0 + k, 0.6, 1.8);
-}
-float aoAt(vec3 p) {
-  float a = uTank.x - abs(p.x), b = uTank.y - abs(p.z), c = p.y;
-  float second = max(min(a, b), min(max(a, b), c));
-  return 0.55 + 0.45 * smoothstep(0.0, 0.09, second);
-}
-vec3 tankColor(vec3 p, int face) {
-  vec2 tc = face == 0 ? p.xz : (face == 1 ? p.zy : p.xy);
-  return tile(tc) * aoAt(p);
-}
-`;
-
-const SURF_VS = `#version 300 es
-precision highp float;
-in vec2 aUV;
-uniform sampler2D uH;
-uniform mat4 uVP;
-uniform vec4 uTank;
-uniform float uAmp;
-out vec3 vPos;
-void main() {
-  float hh = textureLod(uH, aUV, 0.0).r;
-  vec3 p = vec3((aUV.x - 0.5) * 2.0 * uTank.x, max(0.004, uTank.w + (hh - 1.0) * uAmp), (aUV.y - 0.5) * 2.0 * uTank.y);
-  vPos = p;
-  gl_Position = uVP * vec4(p, 1.0);
-}`;
-
-const SURF_FS = COMMON + `
-in vec3 vPos;
-out vec4 outColor;
-vec3 traceTank(vec3 o, vec3 d) {
-  float t = 1e3; int face = 0;
-  if (d.y < 0.0) t = -o.y / d.y;
-  float tx = ((d.x > 0.0 ? uTank.x : -uTank.x) - o.x) / d.x;
-  if (tx > 0.0 && tx < t) { t = tx; face = 1; }
-  float tz = ((d.z > 0.0 ? uTank.y : -uTank.y) - o.z) / d.z;
-  if (tz > 0.0 && tz < t) { t = tz; face = 2; }
-  vec3 p = o + d * t;
-  vec3 col = tankColor(p, face) * (0.62 + 0.38 * caustic(p));
-  vec3 tr = exp(-ABSORB * t);
-  return col * tr + SCATTER * (1.0 - tr);
-}
-void main() {
-  vec3 n = normalAt(vPos.xz);
-  vec3 V = normalize(vPos - uCam);
-  vec3 R = reflect(V, n);
-  vec3 T = refract(V, n, 1.0 / 1.333);
-  float cosi = max(dot(-V, n), 0.0);
-  float fres = 0.02 + 0.98 * pow(1.0 - cosi, 5.0);
-  vec3 below = traceTank(vPos, T);
-  vec3 above = sky(R);
-  vec3 col = mix(below, above, fres);
-  float sp = max(dot(R, SUN), 0.0);
-  col += vec3(1.0, 0.97, 0.9) * (pow(sp, 900.0) * 2.5 + pow(sp, 120.0) * 0.25);
-  // meniscus: thin bright line where water meets the walls
-  float wd = min(uTank.x - abs(vPos.x), uTank.y - abs(vPos.z));
-  col += vec3(0.25) * (1.0 - smoothstep(0.0, 0.006, wd));
-  outColor = vec4(pow(col, vec3(1.0 / 1.1)), 1.0);
-}`;
-
-const TANK_VS = `#version 300 es
-precision highp float;
-in vec3 aPos; in float aFace;
-uniform mat4 uVP;
-out vec3 vPos; flat out int vFace;
-void main() { vPos = aPos; vFace = int(aFace); gl_Position = uVP * vec4(aPos, 1.0); }`;
-
-const TANK_FS = COMMON + `
-in vec3 vPos; flat in int vFace;
-out vec4 outColor;
-void main() {
-  vec3 col;
-  if (vFace <= 2) {
-    col = tankColor(vPos, vFace);
-    vec3 nrm = vFace == 0 ? vec3(0, 1, 0) : (vFace == 1 ? vec3(-sign(vPos.x), 0, 0) : vec3(0, 0, 1));
-    col *= 0.78 + 0.3 * max(dot(nrm, SUN), 0.0);
-    float wl = hAt(clamp(vPos.xz, -uTank.xy + 0.002, uTank.xy - 0.002));
-    float above = vPos.y - wl;
-    if (above < 0.0) {                         // under water (rarely visible directly)
-      vec3 tr = exp(-ABSORB * (-above + 0.1));
-      col = col * (0.62 + 0.38 * caustic(vPos)) * tr + SCATTER * (1.0 - tr);
-    } else {
-      col *= 1.0 - 0.18 * exp(-above / 0.012);  // wet band just above the water line
-    }
-  } else if (vFace == 3) {                     // rim
-    col = vec3(0.93, 0.95, 0.96) * (0.85 + 0.15 * hash(floor(vPos.xz * 40.0)) * 0.3);
-  } else {                                     // outer front face
-    col = vec3(0.62, 0.68, 0.72) * (0.6 + 0.4 * smoothstep(-0.25, uTank.z, vPos.y));
+float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * noise(p); p *= 2.03; a *= 0.5; } return s; }
+// cellular noise -> foam bubbles
+float cells(vec2 p) {
+  vec2 i = floor(p), f = fract(p); float d = 1.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 g = vec2(x, y), r = g + hash2(i + g) - f; d = min(d, dot(r, r));
   }
-  outColor = vec4(pow(col, vec3(1.0 / 1.1)), 1.0);
+  return sqrt(d);
+}
+float surf(float x) { return texture(uSurf, vec2(clamp(x / uW, 0.0, 1.0), 0.5)).r; }
+
+void main() {
+  vec2 p = gl_FragCoord.xy / uRes.y * uS;          // metres, y up from the bottom
+  float xn = p.x / uW;
+  float s = surf(p.x);
+  float slope = (surf(p.x + 0.004) - surf(p.x - 0.004)) / 0.008;
+  float below = s - p.y;                           // depth below the surface (m)
+  vec3 col;
+
+  // ---- background above the liquid: dark glass with a warm backlight
+  vec3 bg = mix(vec3(0.03, 0.028, 0.026), vec3(0.10, 0.08, 0.06), exp(-pow((xn - 0.5) / 0.45, 2.0)) * (1.0 - p.y / uS * 0.6));
+  col = bg;
+
+  float foamTop = s + (uKind == 0 ? uFoam * (0.92 + 0.22 * fbm(vec2(p.x * 38.0, uTime * 0.15))) : 0.0);
+
+  if (below > 0.0) {
+    float glow = exp(-pow((xn - 0.5) / 0.38, 2.0));
+    float depthN = clamp(below / uS, 0.0, 1.0);
+    if (uKind == 0) {                               // beer
+      vec3 lite = vec3(1.0, 0.78, 0.26), mid = vec3(0.93, 0.55, 0.08), deep = vec3(0.50, 0.20, 0.02);
+      col = mix(mix(deep, mid, glow), lite, glow * exp(-depthN * 2.2));
+      col *= 0.82 + 0.18 * exp(-below * 18.0);
+      col += vec3(0.20, 0.10, 0.0) * fbm(vec2(p.x * 9.0, p.y * 3.0 - uTime * 0.3)) * glow;
+    } else if (uKind == 1) {                        // water
+      vec3 bgUnder = mix(vec3(0.05, 0.09, 0.12), vec3(0.22, 0.40, 0.50), glow);
+      col = mix(bgUnder, vec3(0.08, 0.30, 0.42), depthN * 0.7);
+      // caustic streaks
+      float c = fbm(vec2(p.x * 26.0 + slope * 4.0, p.y * 6.0 + uTime * 0.6));
+      col += vec3(0.35, 0.55, 0.6) * pow(c, 4.0) * 0.8 * exp(-below * 4.0);
+    } else {                                        // cola
+      col = mix(vec3(0.07, 0.025, 0.01), vec3(0.32, 0.11, 0.03), glow * exp(-depthN * 1.5));
+    }
+    // total internal reflection band just under the surface
+    float band = exp(-below / 0.004) * (0.5 + 0.5 * clamp(1.0 - abs(slope) * 2.0, 0.0, 1.0));
+    col += (uKind == 1 ? vec3(0.6, 0.8, 0.9) : vec3(0.9, 0.7, 0.35)) * band * 0.55;
+  }
+
+  // ---- foam head (beer) / light froth (cola)
+  if (uKind != 1 && p.y >= s - 0.006 && p.y < max(foamTop, s + 0.004)) {
+    float t = clamp((p.y - s) / max(foamTop - s, 1e-3), 0.0, 1.0);
+    vec2 fp = vec2(p.x, p.y - s) * 260.0;
+    float c1 = cells(fp + vec2(uTime * 0.1, 0.0)), c2 = cells(fp * 2.3 + 7.0);
+    float bub = 0.82 + 0.18 * smoothstep(0.15, 0.6, c1) * smoothstep(0.1, 0.5, c2);
+    vec3 cream = uKind == 0 ? vec3(1.0, 0.965, 0.88) : vec3(0.78, 0.62, 0.48);
+    vec3 fc = cream * bub * (0.78 + 0.22 * t);
+    float wet = smoothstep(0.0, 0.25, t);          // wet, translucent foam at the bottom
+    fc = mix(col * 1.15 + 0.15, fc, wet);
+    float a = uKind == 0 ? 1.0 : smoothstep(1.0, 0.4, t) * 0.85;
+    col = mix(col, fc, a * smoothstep(-0.006, 0.0, p.y - s));
+  }
+  if (uKind == 1) {                                 // thin bright surface line for water
+    float d = abs(p.y - s);
+    col += vec3(0.7, 0.9, 1.0) * exp(-d / 0.0012) * 0.5;
+  }
+
+  // ---- condensation droplets on a cold glass (beer / cola)
+  if (uKind != 1) {
+    vec2 g = p / 0.011, gi = floor(g), gf = fract(g);
+    vec2 c = hash2(gi) * 0.6 + 0.2;
+    float r = 0.12 + 0.22 * hash(gi + 3.1);
+    float d = length(gf - c) / r;
+    float present = step(0.45, hash(gi + 9.7)) * smoothstep(0.0, 0.03, foamTop + 0.01 - p.y);
+    if (d < 1.0 && present > 0.0) {
+      vec2 q = (gf - c) / r;
+      float rim = smoothstep(0.65, 1.0, d);
+      float hl = exp(-dot(q - vec2(-0.35, 0.35), q - vec2(-0.35, 0.35)) * 18.0);
+      col = mix(col, col * 0.7, rim * 0.6 * present) + vec3(1.0) * hl * 0.55 * present;
+      col += col * 0.12 * (1.0 - d) * present;
+    }
+  }
+
+  // ---- glass highlights
+  col += vec3(1.0) * (0.10 * exp(-pow((xn - 0.09) / 0.018, 2.0)) + 0.05 * exp(-pow((xn - 0.86) / 0.05, 2.0)));
+  col *= 0.88 + 0.12 * smoothstep(0.0, 0.08, min(xn, 1.0 - xn));
+  o = vec4(col, 1.0);
+}`;
+
+const QUAD_VS = `#version 300 es
+void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+const BUB_VS = `#version 300 es
+in vec3 aB;                       // x, y, radius (m)
+uniform float uS, uW, uH;
+out float vR;
+void main() {
+  gl_Position = vec4(aB.x / uW * 2.0 - 1.0, aB.y / uS * 2.0 - 1.0, 0.0, 1.0);
+  gl_PointSize = max(2.0, aB.z * 2.0 / uS * uH);
+  vR = aB.z;
+}`;
+const BUB_FS = `#version 300 es
+precision mediump float;
+uniform vec3 uTint;
+in float vR;
+out vec4 o;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float d = length(q);
+  if (d > 1.0) discard;
+  float ring = smoothstep(0.55, 0.95, d) * (1.0 - smoothstep(0.95, 1.0, d));
+  float hl = exp(-dot(q - vec2(-0.35, -0.35), q - vec2(-0.35, -0.35)) * 14.0);
+  float a = clamp(ring * 0.75 + hl * 0.9 + 0.08, 0.0, 1.0);
+  o = vec4(mix(uTint, vec3(1.0), hl) * a, a);
 }`;
 
 function compile(type, src) {
-  const s = gl.createShader(type);
-  gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-  return s;
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
 }
 function program(vs, fs) {
   const p = gl.createProgram();
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const U = {};
-  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; U[name] = gl.getUniformLocation(p, name); }
+  const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name; U[nm] = gl.getUniformLocation(p, nm); }
   return { p, U };
 }
-const surfProg = program(SURF_VS, SURF_FS);
-const tankProg = program(TANK_VS, TANK_FS);
+const liquid = program(QUAD_VS, LIQUID_FS);
+const bubP = program(BUB_VS, BUB_FS);
+const emptyVAO = gl.createVertexArray();
 
-// --- height texture
-const hTex = gl.createTexture();
-gl.bindTexture(gl.TEXTURE_2D, hTex);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, NX, NZ, 0, gl.RED, gl.FLOAT, h);
+const surfTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, surfTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, N, 1, 0, gl.RED, gl.FLOAT, h);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-// --- surface mesh
-const MX = 150, MZ = Math.round(MX * TANK.hl / TANK.hw);
-const surfVAO = gl.createVertexArray();
-let surfCount;
-{
-  gl.bindVertexArray(surfVAO);
-  const uv = new Float32Array((MX + 1) * (MZ + 1) * 2);
-  let o = 0;
-  for (let j = 0; j <= MZ; j++) for (let i = 0; i <= MX; i++) { uv[o++] = i / MX; uv[o++] = j / MZ; }
-  const idx = new Uint32Array(MX * MZ * 6);
-  o = 0;
-  for (let j = 0; j < MZ; j++) for (let i = 0; i < MX; i++) {
-    const a = j * (MX + 1) + i, b = a + 1, c = a + MX + 1, d = c + 1;
-    idx[o++] = a; idx[o++] = c; idx[o++] = b; idx[o++] = b; idx[o++] = c; idx[o++] = d;
-  }
-  surfCount = idx.length;
-  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, uv, gl.STATIC_DRAW);
-  const loc = gl.getAttribLocation(surfProg.p, 'aUV');
-  gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-}
-
-// --- tank mesh (floor, 3 inner walls, rim, outer front face)
-const tankVAO = gl.createVertexArray();
-let tankCount;
-{
-  const { hw, hl, depth } = TANK, R = 0.045, B = -0.6;
-  const verts = [];
-  const quad = (a, b, c, d, f) => { for (const p of [a, b, c, a, c, d]) verts.push(p[0], p[1], p[2], f); };
-  quad([-hw, 0, -hl], [hw, 0, -hl], [hw, 0, hl], [-hw, 0, hl], 0);                     // floor
-  quad([-hw, 0, -hl], [-hw, depth, -hl], [-hw, depth, hl], [-hw, 0, hl], 1);           // left
-  quad([hw, 0, -hl], [hw, depth, -hl], [hw, depth, hl], [hw, 0, hl], 1);               // right
-  quad([-hw, 0, -hl], [hw, 0, -hl], [hw, depth, -hl], [-hw, depth, -hl], 2);           // far
-  const y = depth, W = hw + R, L = hl + R;
-  quad([-W, y, -L], [W, y, -L], [W, y, -hl], [-W, y, -hl], 3);                         // rim far
-  quad([-W, y, hl], [W, y, hl], [W, y, L], [-W, y, L], 3);                             // rim near
-  quad([-W, y, -hl], [-hw, y, -hl], [-hw, y, hl], [-W, y, hl], 3);                     // rim left
-  quad([hw, y, -hl], [W, y, -hl], [W, y, hl], [hw, y, hl], 3);                         // rim right
-  quad([-W, B, L], [W, B, L], [W, y, L], [-W, y, L], 4);                               // outer front
-  const data = new Float32Array(verts);
-  tankCount = data.length / 4;
-  gl.bindVertexArray(tankVAO);
-  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-  const lp = gl.getAttribLocation(tankProg.p, 'aPos'), lf = gl.getAttribLocation(tankProg.p, 'aFace');
-  gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 16, 0);
-  gl.enableVertexAttribArray(lf); gl.vertexAttribPointer(lf, 1, gl.FLOAT, false, 16, 12);
-}
+// ---- bubbles (CPU particles, drawn as point sprites)
+const MAXB = 420;
+const bub = new Float32Array(MAXB * 3), bubV = new Float32Array(MAXB), bubPh = new Float32Array(MAXB);
+let nucleation = [];
+const bubVAO = gl.createVertexArray(), bubBuf = gl.createBuffer();
+gl.bindVertexArray(bubVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, bubBuf);
+gl.bufferData(gl.ARRAY_BUFFER, bub.byteLength, gl.DYNAMIC_DRAW);
+{ const l = gl.getAttribLocation(bubP.p, 'aB'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 3, gl.FLOAT, false, 0, 0); }
 gl.bindVertexArray(null);
 
-// --- camera
-const cam = { pos: [0, 2.05, 1.25], target: [0, 0.02, -0.12], fov: 42 * Math.PI / 180 };
-let VP, camBasis;
-const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-
-function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(innerWidth * dpr);
-  canvas.height = Math.round(innerHeight * dpr);
-  const aspect = canvas.width / canvas.height;
-  // fit the tank horizontally on narrow screens
-  const fovY = aspect < 0.62 ? 2 * Math.atan(Math.tan(cam.fov / 2) * 0.62 / aspect) : cam.fov;
-  const f = norm(sub(cam.target, cam.pos)), r = norm(cross(f, [0, 1, 0])), up = cross(r, f);
-  camBasis = { f, r, up, t: Math.tan(fovY / 2), aspect };
-  const n = 0.05, fa = 20, tt = 1 / Math.tan(fovY / 2);
-  const P = [tt / aspect, 0, 0, 0, 0, tt, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0];
-  const e = cam.pos;
-  const V = [r[0], up[0], -f[0], 0, r[1], up[1], -f[1], 0, r[2], up[2], -f[2], 0,
-    -dot(r, e), -dot(up, e), dot(f, e), 1];
-  VP = new Float32Array(16);
-  for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) {
-    let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + rr] * V[c * 4 + k];
-    VP[c * 4 + rr] = s;
+const KIND = [
+  { bubbles: 300, rMin: 0.0005, rMax: 0.0013, vMin: 0.05, vMax: 0.11, tint: [1.0, 0.92, 0.65], foam: 0.045 },
+  { bubbles: 30, rMin: 0.0008, rMax: 0.0022, vMin: 0.06, vMax: 0.14, tint: [0.75, 0.9, 1.0], foam: 0 },
+  { bubbles: 380, rMin: 0.0004, rMax: 0.0011, vMin: 0.06, vMax: 0.13, tint: [0.9, 0.7, 0.55], foam: 0.012 },
+];
+let kind = 0;
+function spawn(i, anywhere) {
+  const k = KIND[kind];
+  let x, y;
+  if (!anywhere && Math.random() < 0.7 && nucleation.length) {   // streams from nucleation points
+    x = nucleation[(Math.random() * nucleation.length) | 0] + (Math.random() - 0.5) * 0.002;
+    y = 0.004 + Math.random() * 0.01;
+  } else {
+    x = Math.random() * W;
+    y = anywhere ? Math.random() * surfaceAt(x) : Math.random() * 0.05;
+  }
+  bub[i * 3] = x; bub[i * 3 + 1] = y;
+  bub[i * 3 + 2] = k.rMin + Math.random() * (k.rMax - k.rMin);
+  bubV[i] = k.vMin + Math.random() * (k.vMax - k.vMin);
+  bubPh[i] = Math.random() * 6.28;
+}
+function initBubbles() {
+  nucleation = Array.from({ length: 7 }, () => W * (0.12 + Math.random() * 0.76));
+  for (let i = 0; i < MAXB; i++) spawn(i, true);
+}
+let gdir = [0, -1];
+function moveBubbles(dt, t) {
+  const n = KIND[kind].bubbles;
+  const ux = -gdir[0], uy = -gdir[1];             // buoyancy: opposite to gravity
+  for (let i = 0; i < n; i++) {
+    const k = i * 3;
+    const wob = Math.sin(t * 9 + bubPh[i]) * 0.012;
+    const sp = bubV[i] * (1 + bub[k + 1] / S * 0.6);   // bubbles speed up as they rise
+    bub[k] += (ux * sp + uy * wob) * dt;
+    bub[k + 1] += (uy * sp - ux * wob) * dt;
+    bub[k + 2] *= 1 + 0.25 * dt;                  // grow a little while rising
+    const x = bub[k];
+    if (x < 0 || x > W || bub[k + 1] > surfaceAt(Math.min(W, Math.max(0, x))) - bub[k + 2] || bub[k + 1] < 0) spawn(i, false);
   }
 }
-resize();
-addEventListener('resize', resize);
-
-function setCommon(U) {
-  gl.uniformMatrix4fv(U.uVP, false, VP);
-  gl.uniform1i(U.uH, 0);
-  gl.uniform4f(U.uTank, TANK.hw, TANK.hl, TANK.depth, TANK.level);
-  gl.uniform1f(U.uAmp, TANK.amp);
-  if (U.uTexel) gl.uniform2f(U.uTexel, 1 / NX, 1 / NZ);
-  if (U.uCam) gl.uniform3f(U.uCam, cam.pos[0], cam.pos[1], cam.pos[2]);
-}
-
-function draw() {
-  gl.bindTexture(gl.TEXTURE_2D, hTex);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NZ, gl.RED, gl.FLOAT, h);
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.clearColor(0.04, 0.09, 0.125, 1);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.enable(gl.DEPTH_TEST);
-  gl.activeTexture(gl.TEXTURE0);
-
-  gl.useProgram(tankProg.p); setCommon(tankProg.U);
-  gl.bindVertexArray(tankVAO); gl.drawArrays(gl.TRIANGLES, 0, tankCount);
-
-  gl.useProgram(surfProg.p); setCommon(surfProg.U);
-  gl.bindVertexArray(surfVAO); gl.drawElements(gl.TRIANGLES, surfCount, gl.UNSIGNED_INT, 0);
-}
-
-// Screen point -> grid coordinates on the water plane (for tap drops)
-function screenToGrid(cx, cy) {
-  const { f, r, up, t, aspect } = camBasis;
-  const sx = (cx / innerWidth * 2 - 1) * t * aspect, sy = (1 - cy / innerHeight * 2) * t;
-  const d = norm([f[0] + r[0] * sx + up[0] * sy, f[1] + r[1] * sx + up[1] * sy, f[2] + r[2] * sx + up[2] * sy]);
-  if (d[1] >= 0) return null;
-  const k = (TANK.level - cam.pos[1]) / d[1];
-  const x = cam.pos[0] + d[0] * k, z = cam.pos[2] + d[2] * k;
-  if (Math.abs(x) > TANK.hw || Math.abs(z) > TANK.hl) return null;
-  return [(x / (2 * TANK.hw) + 0.5) * NX - 0.5, (z / (2 * TANK.hl) + 0.5) * NZ - 0.5];
-}
 
 // =====================================================================
-//  Sensors (device coords: x right, y top of phone, z out of screen; m/s^2)
+//  Sensors — accelerationIncludingGravity IS what the liquid feels.
+//  Tilt stays 1:1 (real physics); vehicle acceleration is amplified by "민감도".
 // =====================================================================
-const grav = [0, 9.81, 0];
-let gravInit = false;
-const acc = [0, 0, 0];
-let lastT = 0, sensorAlive = false, lat = 0, lon = 0, vibration = 0;
-
+const f = [0, 9.81, 0], fSlow = [0, 9.81, 0];
+let fInit = false, sensorAlive = false, lastT = 0;
 function onMotion(e) {
   const ig = e.accelerationIncludingGravity;
   if (!ig || ig.x == null) return;
   sensorAlive = true;
-  const now = performance.now();
-  const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
+  const now = performance.now(), dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
   lastT = now;
-  const f = [ig.x, ig.y, ig.z];
-  if (!gravInit) { grav[0] = f[0]; grav[1] = f[1]; grav[2] = f[2]; gravInit = true; }
-  const ag = 1 - Math.exp(-dt / 0.9);
-  for (let k = 0; k < 3; k++) grav[k] += (f[k] - grav[k]) * ag;
-
-  const la = e.acceleration;
-  const a = (la && la.x != null) ? [la.x, la.y, la.z] : [f[0] - grav[0], f[1] - grav[1], f[2] - grav[2]];
-  const aa = 1 - Math.exp(-dt / 0.12);
-  let jitter = 0;
-  for (let k = 0; k < 3; k++) { jitter += (a[k] - acc[k]) ** 2; acc[k] += (a[k] - acc[k]) * aa; }
-  vibration += (Math.sqrt(jitter) - vibration) * (1 - Math.exp(-dt / 0.3));
-
-  const down = norm([-grav[0], -grav[1], -grav[2]]);
-  const exd = down[0];
-  const right = norm([1 - exd * down[0], -exd * down[1], -exd * down[2]]);
-  const fwd = cross(right, down);
-  lat = -dot(acc, right);   // water feels the opposite of the vehicle's acceleration
-  lon = -dot(acc, fwd);
+  const raw = [ig.x, ig.y, ig.z];
+  if (!fInit) { for (let k = 0; k < 3; k++) { f[k] = fSlow[k] = raw[k]; } fInit = true; }
+  const a1 = 1 - Math.exp(-dt / 0.06), a2 = 1 - Math.exp(-dt / 1.0);
+  for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
 }
 
 // =====================================================================
-//  Touch / mouse / keyboard
+//  Input
 // =====================================================================
-let drag = null, dragF = [0, 0], moved = false;
+let drag = null, dragF = 0, moved = false;
 canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; moved = false; });
 addEventListener('pointermove', e => {
   if (!drag) return;
-  const dx = e.clientX - drag[0], dy = e.clientY - drag[1];
-  if (Math.hypot(dx, dy) > 12) moved = true;
-  if (moved) dragF = [dx / innerWidth * 2, dy / innerHeight * 2];
+  const dxp = e.clientX - drag[0];
+  if (Math.abs(dxp) > 12) moved = true;
+  if (moved) dragF = dxp / innerWidth * 2;
 });
 addEventListener('pointerup', e => {
-  if (drag && !moved) { const g = screenToGrid(e.clientX, e.clientY); if (g) drop(g[0], g[1], 2.2, 0.35); }
-  drag = null; dragF = [0, 0];
+  if (drag && !moved) {                            // tap: a splash pushes the liquid sideways
+    const x = e.clientX / innerWidth * W, dir = x < W / 2 ? 1 : -1;
+    for (let i = 1; i < N; i++) u[i] += dir * 0.25 * Math.exp(-((((i * dx) - x) / (W * 0.18)) ** 2));
+  }
+  drag = null; dragF = 0;
 });
 const keys = {};
 addEventListener('keydown', e => keys[e.key] = true);
@@ -462,29 +363,29 @@ addEventListener('keyup', e => keys[e.key] = false);
 // =====================================================================
 //  UI
 // =====================================================================
-const $ = id => document.getElementById(id);
-const settings = JSON.parse(localStorage.getItem('mw-settings') || '{}');
-const sens = $('sens'), damp = $('damp'), vib = $('vib'), invx = $('invx'), invy = $('invy'), showhud = $('showhud');
-if (settings.sens) sens.value = settings.sens;
-if (settings.damp != null) damp.value = settings.damp;
-if (settings.vib != null) vib.checked = settings.vib;
-invx.checked = !!settings.invx; invy.checked = !!settings.invy; showhud.checked = !!settings.hud;
+const st = JSON.parse(localStorage.getItem('mw2') || '{}');
+const kindEl = $('kind'), fillEl = $('fill'), sens = $('sens'), damp = $('damp'), invx = $('invx'), showhud = $('showhud');
+if (st.kind != null) kindEl.value = st.kind;
+if (st.fill) fillEl.value = st.fill;
+if (st.sens) sens.value = st.sens;
+if (st.damp != null) damp.value = st.damp;
+invx.checked = !!st.invx; showhud.checked = !!st.hud;
 function save() {
   $('sensv').textContent = (+sens.value).toFixed(1);
   $('hud').style.display = showhud.checked ? 'block' : 'none';
-  localStorage.setItem('mw-settings', JSON.stringify({ sens: sens.value, damp: damp.value, vib: vib.checked,
-    invx: invx.checked, invy: invy.checked, hud: showhud.checked }));
+  if (kind !== +kindEl.value) { kind = +kindEl.value; initBubbles(); }
+  setFill(+fillEl.value);
+  localStorage.setItem('mw2', JSON.stringify({ kind: kindEl.value, fill: fillEl.value, sens: sens.value,
+    damp: damp.value, invx: invx.checked, hud: showhud.checked }));
 }
-[sens, damp, vib, invx, invy, showhud].forEach(el => el.addEventListener('input', save));
-save();
+[kindEl, fillEl, sens, damp, invx, showhud].forEach(el => el.addEventListener('input', save));
 $('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
-$('calib').onclick = () => { gravInit = false; acc.fill(0); };
-$('reset').onclick = () => { h.fill(H0); u.fill(0); v.fill(0); };
+$('calib').onclick = () => { fInit = false; };
+$('reset').onclick = () => { initSim(false); };
 
 let running = false;
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
-
 $('start').onclick = async () => {
   if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
     try { await DeviceMotionEvent.requestPermission(); } catch (_) {}
@@ -498,39 +399,87 @@ $('start').onclick = async () => {
   setTimeout(() => {
     if (!sensorAlive) {
       const hud = $('hud'); hud.style.display = 'block';
-      hud.textContent = '가속도 센서를 찾지 못했어요.\n화면을 드래그(또는 방향키)해서 물을 움직이고,\n톡 쳐서 물방울을 떨어뜨려 보세요.';
+      hud.textContent = '가속도 센서를 찾지 못했어요.\n좌우로 드래그(또는 ←→ 키)해서 기울여 보세요.';
     }
   }, 1500);
 };
 
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  initSim(false);
+  initBubbles();
+}
+addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(resize, 150); });
+resize();
+kind = +kindEl.value; initBubbles(); save();
+
 // =====================================================================
 //  Main loop
 // =====================================================================
-let idleT = 0;
-function frame() {
+const t0 = performance.now();
+let last = t0, demoT = 0;
+function frame(now) {
   requestAnimationFrame(frame);
+  const dtF = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
+  const t = (now - t0) / 1000;
+
+  // liquid frame: gx = sideways push (+ right), gy = pull toward the screen bottom
   const s = +sens.value;
-  let gx = (invx.checked ? -lat : lat) / 9.81 * s;
-  let gy = (invy.checked ? -lon : lon) / 9.81 * s;      // + = toward the far end
-  gx += dragF[0] * 0.6 + ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * 0.5;
-  gy -= dragF[1] * 0.6 + ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * 0.5;
+  let fx = fSlow[0] + s * (f[0] - fSlow[0]);
+  let fy = fSlow[1] + s * (f[1] - fSlow[1]);
+  if (invx.checked) fx = -fx;
+  let gx = -fx, gy = fy;
+  if (!sensorAlive) {
+    gx = 0; gy = 9.81;
+    if (!running) gx = Math.sin(t * 1.3) * 1.2;                  // idle demo sway behind the start screen
+  }
+  gx += dragF * 6 + ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * 3.5;
+  gy = Math.max(3.0, gy);                                        // phone flat/upside down: keep the bottom as "down"
+  gx = Math.max(-1.1 * gy, Math.min(1.1 * gy, gx));
+  const gl_ = Math.hypot(gx, gy); gdir = [gx / gl_, -gy / gl_];
 
-  let fx = gx * FORCE_PER_G, fz = -gy * FORCE_PER_G;
-  const m = Math.hypot(fx, fz);
-  if (m > FORCE_MAX) { fx *= FORCE_MAX / m; fz *= FORCE_MAX / m; }
-
-  // road vibration -> small random ripples
-  if (vib.checked && sensorAlive && vibration > 0.25 && Math.random() < Math.min(0.6, vibration * 0.25))
-    drop(Math.random() * NX, Math.random() * NZ, 1.3, Math.min(0.06, 0.02 * vibration));
-  // before the user starts, a gentle ambient drip so the water looks alive
-  if (!running && (idleT += 1) % 50 === 0) drop(Math.random() * NX, Math.random() * NZ, 2.0, 0.25);
-
-  const dmp = 0.990 + 0.0095 * (+damp.value);
-  for (let n = 0; n < SUBSTEPS; n++) step(fx, fz, dmp);
-  draw();
+  // keep the CFL number < 0.6 whatever the frame time
+  const cfl = Math.sqrt(gy * Heff) / dx;
+  const sub = Math.max(1, Math.ceil(dtF * cfl / 0.6)), dt = dtF / sub;
+  const dmp = Math.pow(1 - (0.0035 - 0.003 * (+damp.value)), 600 * dt);
+  for (let n = 0; n < sub; n++) step(dt, gx, gy, dmp);
+  for (let i = 0; i < N; i++) h[i] = Math.max(0.002, Math.min(S * 0.995, h[i]));
+  moveBubbles(dtF, t);
+  draw(t);
 
   if (showhud.checked && sensorAlive)
-    $('hud').textContent = `좌우 ${(lat / 9.81).toFixed(2)} g\n앞뒤 ${(lon / 9.81).toFixed(2)} g\n진동 ${vibration.toFixed(2)}`;
+    $('hud').textContent = `옆 ${(gx / 9.81).toFixed(2)} g\n아래 ${(gy / 9.81).toFixed(2)} g`;
+}
+
+function draw(t) {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.bindTexture(gl.TEXTURE_2D, surfTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, 1, gl.RED, gl.FLOAT, h);
+
+  gl.disable(gl.BLEND);
+  gl.useProgram(liquid.p);
+  const U = liquid.U;
+  gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.uniform1f(U.uS, S); gl.uniform1f(U.uW, W); gl.uniform1f(U.uTime, t);
+  gl.uniform1f(U.uFoam, KIND[kind].foam);
+  gl.uniform1i(U.uKind, kind);
+  gl.uniform2f(U.uGdir, gdir[0], gdir[1]);
+  gl.uniform1i(U.uSurf, 0);
+  gl.bindVertexArray(emptyVAO);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const n = KIND[kind].bubbles;
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(bubP.p);
+  gl.uniform1f(bubP.U.uS, S); gl.uniform1f(bubP.U.uW, W); gl.uniform1f(bubP.U.uH, canvas.height);
+  gl.uniform3fv(bubP.U.uTint, KIND[kind].tint);
+  gl.bindVertexArray(bubVAO);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bubBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, bub, 0, n * 3);
+  gl.drawArrays(gl.POINTS, 0, n);
 }
 requestAnimationFrame(frame);
 })();
