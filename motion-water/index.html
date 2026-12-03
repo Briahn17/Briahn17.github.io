@@ -34,11 +34,14 @@
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
     font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
+#hline { position: fixed; left: -50%; width: 200%; top: 50%; height: 0; border-top: 2px dashed rgba(255,255,255,.85);
+  pointer-events: none; display: none; z-index: 4; box-shadow: 0 0 2px rgba(0,0,0,.6); }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="hud"></div>
+<div id="hline"></div>
 
 <div id="overlay">
   <h1>💧 물결</h1>
@@ -854,13 +857,20 @@ let sprayData = null, sprayUploaded = null;
 // ---------------- sensors ----------------
 const f = [0, 9.81, 0], fSlow = [0, 9.81, 0];
 let fInit = false, sensorAlive = false, lastT = 0;
+function scrAngle() {
+  const a = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle
+    : (typeof window.orientation === 'number' ? window.orientation : 0);
+  return ((a % 360) + 360) % 360;
+}
 function onMotion(e) {
   const ig = e.accelerationIncludingGravity;
   if (!ig || ig.x == null) return;
   sensorAlive = true;
   const now = performance.now(), dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
   lastT = now;
-  const raw = [ig.x, ig.y, ig.z];
+  // the sensor reports in the phone's own axes; if the page has turned to landscape, turn them to the screen's axes
+  const ang = scrAngle() * Math.PI / 180, ca = Math.cos(ang), sa = Math.sin(ang);
+  const raw = [ig.x * ca - ig.y * sa, ig.x * sa + ig.y * ca, ig.z];
   if (!fInit) { for (let k = 0; k < 3; k++) f[k] = fSlow[k] = raw[k]; fInit = true; }
   const a1 = 1 - Math.exp(-dt / 0.04), a2 = 1 - Math.exp(-dt / 1.0);
   for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
@@ -1122,7 +1132,10 @@ function frame(now) {
   draw(up);
   if ($('showhud').checked && running)
     $('hud').textContent = `입자 ${np}  물방울 ${sprayData ? sprayData.length / 5 : 0}  화면 ${fps.toFixed(0)}fps  계산 ${simIdle ? '쉬는 중' : simMs.toFixed(1) + 'ms'}  ${gLock ? '고정' : '센서'}` +
-      (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}` : '');
+      (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
+  const hl = $('hline');
+  hl.style.display = $('showhud').checked && running ? 'block' : 'none';
+  if (hl.style.display === 'block') hl.style.transform = `rotate(${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(2)}deg)`;
 }
 requestAnimationFrame(frame);
 })();
