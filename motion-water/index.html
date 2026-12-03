@@ -135,6 +135,108 @@ function rippleDrop(u, v, radius, strength) {
     }
 }
 
+// ---- spray: droplets thrown out where the water climbs a wall fast
+const MAXD = 600, SCALE = 0.15;            // SCALE: metres per unit (screen height ≈ 15 cm)
+const dP = new Float32Array(MAXD * 3), dV = new Float32Array(MAXD * 3), dR = new Float32Array(MAXD);
+const dLife = new Float32Array(MAXD), dState = new Uint8Array(MAXD), dWall = new Int8Array(MAXD);
+const dGPU = new Float32Array(MAXD * 5);
+let dCursor = 0, prevN = [0, 1, 0], prevC = 0, haveprev = false;
+const WALLN = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]];
+
+function spawnDroplet(p, v, r) {
+  for (let k = 0; k < MAXD; k++) {
+    const i = (dCursor + k) % MAXD;
+    if (dState[i] === 0) {
+      dState[i] = 1; dR[i] = r; dLife[i] = 0;
+      dP[i * 3] = p[0]; dP[i * 3 + 1] = p[1]; dP[i * 3 + 2] = p[2];
+      dV[i * 3] = v[0]; dV[i * 3 + 1] = v[1]; dV[i * 3 + 2] = v[2];
+      dCursor = i + 1; return;
+    }
+  }
+}
+const planeF = p => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - c;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function sprayStep(dt, up) {
+  if (dt <= 0) return;
+  // --- emit: sample points on the water surface, find where it is rising fast
+  if (haveprev) {
+    const nd = [(n[0] - prevN[0]) / dt, (n[1] - prevN[1]) / dt, (n[2] - prevN[2]) / dt], cd = (c - prevC) / dt;
+    const TH = 0.75;                                     // ≈ 11 cm/s rise speed
+    for (let k = 0; k < 28; k++) {
+      const q = [rnd(-W / 2, W / 2), rnd(-H / 2, H / 2), rnd(-D, 0)];
+      const f0 = planeF(q);
+      const p = [q[0] - f0 * n[0], q[1] - f0 * n[1], q[2] - f0 * n[2]];
+      if (Math.abs(p[0]) > W / 2 || Math.abs(p[1]) > H / 2 || p[2] > 0 || p[2] < -D) continue;
+      const wallDist = Math.min(W / 2 - Math.abs(p[0]), H / 2 - Math.abs(p[1]), -p[2], D + p[2]);
+      if (wallDist > 0.06 && Math.random() > 0.15) continue;   // spray mostly comes off the walls
+      const rise = -(nd[0] * p[0] + nd[1] * p[1] + nd[2] * p[2] - cd);
+      if (rise <= TH) continue;
+      let count = (rise - TH) * 2.2;
+      while (count > 0) {
+        if (Math.random() < count) {
+          const sp = rise * rnd(0.9, 1.7), side = rise * 0.45;
+          const v = [n[0] * sp + rnd(-side, side), n[1] * sp + rnd(-side, side), n[2] * sp + rnd(-side, side)];
+          const pp = [p[0] + n[0] * 0.004, p[1] + n[1] * 0.004, p[2] + n[2] * 0.004];
+          spawnDroplet(pp, v, rnd(0.0035, 0.011));
+        }
+        count -= 1;
+      }
+    }
+  }
+  prevN = n.slice(); prevC = c; haveprev = true;
+
+  // --- move
+  const a = [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];   // gravity + car's inertia, in units/s²
+  const drag = Math.exp(-dt * 0.6);
+  for (let i = 0; i < MAXD; i++) {
+    if (dState[i] === 0) continue;
+    const o = i * 3;
+    dLife[i] += dt;
+    if (dState[i] === 1) {
+      dV[o] = (dV[o] + a[0] * dt) * drag; dV[o + 1] = (dV[o + 1] + a[1] * dt) * drag; dV[o + 2] = (dV[o + 2] + a[2] * dt) * drag;
+      dP[o] += dV[o] * dt; dP[o + 1] += dV[o + 1] * dt; dP[o + 2] += dV[o + 2] * dt;
+      const p = [dP[o], dP[o + 1], dP[o + 2]];
+      if (planeF(p) < 0 && dLife[i] > 0.03) {             // back into the water: a little ripple
+        rippleDrop(dot(p, t1), dot(p, t2), 0.012, Math.min(0.006, dR[i] * 0.5));
+        dState[i] = 0; continue;
+      }
+      // hit a wall or the screen glass -> sticks and starts to run down
+      let w = -1;
+      if (p[0] > W / 2) { p[0] = W / 2; w = 0; } else if (p[0] < -W / 2) { p[0] = -W / 2; w = 1; }
+      if (p[1] > H / 2) { p[1] = H / 2; w = 2; } else if (p[1] < -H / 2) { p[1] = -H / 2; w = 3; }
+      if (p[2] < -D) { p[2] = -D; w = 4; } else if (p[2] > -0.001) { p[2] = -0.001; w = 5; }
+      if (w >= 0) {
+        dP[o] = p[0]; dP[o + 1] = p[1]; dP[o + 2] = p[2];
+        dState[i] = 2; dWall[i] = w; dLife[i] = 0;
+        dR[i] *= 1.25;                                   // flattens out on the glass
+      }
+    } else {                                             // stuck: creep along the wall under gravity
+      const wn = WALLN[dWall[i]], an = dot(a, wn);
+      const crawl = dR[i] * 0.55;                        // bigger drops run faster
+      dP[o] += (a[0] - an * wn[0]) * crawl * dt;
+      dP[o + 1] += (a[1] - an * wn[1]) * crawl * dt;
+      dP[o + 2] += (a[2] - an * wn[2]) * crawl * dt;
+      dP[o] = Math.max(-W / 2, Math.min(W / 2, dP[o]));
+      dP[o + 1] = Math.max(-H / 2, Math.min(H / 2, dP[o + 1]));
+      dP[o + 2] = Math.max(-D, Math.min(-0.001, dP[o + 2]));
+      if (planeF([dP[o], dP[o + 1], dP[o + 2]]) < 0 || dLife[i] > 5 + (i % 7)) dState[i] = 0;
+    }
+  }
+}
+function packDroplets() {
+  let m = 0;
+  for (let i = 0; i < MAXD; i++) {
+    if (dState[i] === 0) continue;
+    const o = m * 5, life = dLife[i];
+    dGPU[o] = dP[i * 3]; dGPU[o + 1] = dP[i * 3 + 1]; dGPU[o + 2] = dP[i * 3 + 2]; dGPU[o + 3] = dR[i];
+    const fade = dState[i] === 2 ? Math.min(1, (5 + (i % 7) - life) / 1.2) : 1;
+    dGPU[o + 4] = dState[i] === 2 ? -fade : fade;
+    m++;
+  }
+  return m;
+}
+
 // =====================================================================
 //  WebGL2 ray tracer (one full-screen pass)
 // =====================================================================
@@ -210,7 +312,7 @@ float caustic(vec3 p) {
   vec3 q = p + uLight * (s / cl);
   float e = 2.0 * uR / 128.0 * 1.3;
   float lap = rip(q + uT1 * e) + rip(q - uT1 * e) + rip(q + uT2 * e) + rip(q - uT2 * e) - 4.0 * rip(q);
-  return clamp(1.0 - lap / (e * e) * s * 0.9, 0.45, 2.2);
+  return clamp(1.0 - lap / (e * e) * s * 0.55, 0.55, 1.9);
 }
 vec3 faceNormal(int f) {
   if (f == 0) return vec3(-1, 0, 0); if (f == 1) return vec3(1, 0, 0);
@@ -300,6 +402,52 @@ const U = {};
 for (let i = 0, k = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < k; i++) {
   const nm = gl.getActiveUniform(prog, i).name; U[nm] = gl.getUniformLocation(prog, nm);
 }
+const DROP_VS = `#version 300 es
+in vec4 aP; in float aA;
+uniform vec3 uBox; uniform float uEye, uHpx;
+out float vA; out float vStuck;
+void main() {
+  float s = uEye / (uEye - aP.z);
+  gl_Position = vec4(aP.x * s / (uBox.x * 0.5), aP.y * s / (uBox.y * 0.5), 0.0, 1.0);
+  gl_PointSize = max(1.5, 2.0 * aP.w * s / uBox.y * uHpx);
+  vA = abs(aA); vStuck = aA < 0.0 ? 1.0 : 0.0;
+}`;
+const DROP_FS = `#version 300 es
+precision mediump float;
+in float vA; in float vStuck;
+out vec4 o;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0; q.y = -q.y;
+  float d = length(q);
+  if (d > 1.0) discard;
+  float rim = smoothstep(0.55, 1.0, d);
+  float hl = exp(-dot(q - vec2(-0.32, 0.38), q - vec2(-0.32, 0.38)) * 22.0);
+  float glow = exp(-dot(q - vec2(0.18, -0.42), q - vec2(0.18, -0.42)) * 6.0);   // light focused by the drop
+  vec3 col = vec3(0.62, 0.80, 0.86) * (0.35 + 0.65 * glow);
+  col *= 1.0 - 0.55 * rim;
+  col += vec3(1.0) * hl * (vStuck > 0.5 ? 0.8 : 1.0);
+  float a = (0.42 + 0.5 * rim + hl) * smoothstep(1.0, 0.85, d) * vA;
+  a = clamp(a, 0.0, 1.0) * (vStuck > 0.5 ? 0.8 : 1.0);
+  o = vec4(col * a, a);
+}`;
+const dropProg = gl.createProgram();
+gl.attachShader(dropProg, compile(gl.VERTEX_SHADER, DROP_VS));
+gl.attachShader(dropProg, compile(gl.FRAGMENT_SHADER, DROP_FS));
+gl.linkProgram(dropProg);
+if (!gl.getProgramParameter(dropProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(dropProg));
+const DU = {
+  uBox: gl.getUniformLocation(dropProg, 'uBox'), uEye: gl.getUniformLocation(dropProg, 'uEye'),
+  uHpx: gl.getUniformLocation(dropProg, 'uHpx') };
+const dropVAO = gl.createVertexArray(), dropBuf = gl.createBuffer();
+gl.bindVertexArray(dropVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
+gl.bufferData(gl.ARRAY_BUFFER, dGPU.byteLength, gl.DYNAMIC_DRAW);
+{
+  const lp = gl.getAttribLocation(dropProg, 'aP'), la = gl.getAttribLocation(dropProg, 'aA');
+  gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 4, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 1, gl.FLOAT, false, 20, 16);
+}
+gl.bindVertexArray(null);
 const vao = gl.createVertexArray();
 const ripTex = gl.createTexture();
 gl.bindTexture(gl.TEXTURE_2D, ripTex);
@@ -381,7 +529,7 @@ function save() {
 [fillEl, depthEl, sens, damp, vib, showhud].forEach(el => el.addEventListener('input', save));
 $('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
 $('calib').onclick = () => { fInit = false; };
-$('reset').onclick = () => { rh.fill(0); rv.fill(0); nVel = [0, 0, 0]; };
+$('reset').onclick = () => { rh.fill(0); rv.fill(0); nVel = [0, 0, 0]; dState.fill(0); };
 
 let running = false;
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
@@ -454,13 +602,14 @@ function frame(now) {
   }
   solvePlane();
   updateTangents();
+  sprayStep(dt, up);
 
   // ripples: road vibration, slosh-induced, and a slow ambient drip before start
   const slosh = len(nVel);
   if (vib.checked && sensorAlive && vibration > 0.3 && Math.random() < Math.min(0.7, vibration * 0.3))
     rippleDrop((Math.random() - 0.5) * 2 * R * 0.6, (Math.random() - 0.5) * 2 * R * 0.6, 0.012, Math.min(0.012, 0.004 * vibration));
   if (slosh > 0.6 && Math.random() < 0.3)
-    rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.015, 0.006 * Math.min(3, slosh));
+    rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.015, 0.002 * Math.min(3, slosh));
   if (!running && Math.random() < 0.02) rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.02, 0.04);
   const rsub = Math.max(1, Math.ceil(dt * 0.55 / (2 * R / M) / 0.45));
   for (let i = 0; i < rsub; i++) rippleStep(dt / rsub);
@@ -486,6 +635,19 @@ function draw() {
   gl.uniform1i(U.uRip, 0);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const m = packDroplets();
+  if (m > 0) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(dropProg);
+    gl.uniform3f(DU.uBox, W, H, D); gl.uniform1f(DU.uEye, EYE); gl.uniform1f(DU.uHpx, canvas.height);
+    gl.bindVertexArray(dropVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, dGPU, 0, m * 5);
+    gl.drawArrays(gl.POINTS, 0, m);
+    gl.disable(gl.BLEND);
+  }
 }
 requestAnimationFrame(frame);
 })();
