@@ -66,6 +66,7 @@
 <script id="flip-worker" type="text/js-worker">
 'use strict';
 const SOLID = 2, FLUID = 0, AIR = 1;
+let DRIFT = 1.0, FLIP_LO = 0.15, FLIP_HI = 0.6;
 let W, H, D, h, inv, nx, ny, nz, N, nxy, ox, oy, oz;
 let U, V, Wf, PU, PV, PW, DU, DV, DW, S, T, DEN, rest = 0;
 let np = 0, P, VEL, r;
@@ -107,6 +108,7 @@ function init(c) {
   hFirst = new Int32Array(hnx * hny * hnz + 1); hIds = new Int32Array(np); pCell = new Int32Array(np);
   rest = 0;
   initField();
+  if (typeof SS !== 'undefined') SS.fill(0);
 }
 
 
@@ -211,7 +213,10 @@ function collide() {
   }
 }
 
+let PICV = new Float32Array(0), FLIPV = new Float32Array(0);
 function transfer(toGrid, flip) {
+  if (!toGrid && PICV.length !== np * 3) { PICV = new Float32Array(np * 3); FLIPV = new Float32Array(np * 3); }
+  if (!toGrid) { PICV.set(VEL); FLIPV.set(VEL); }
   if (toGrid) {
     PU.set(U); PV.set(V); PW.set(Wf);
     U.fill(0); V.fill(0); Wf.fill(0); DU.fill(0); DV.fill(0); DW.fill(0);
@@ -252,13 +257,24 @@ function transfer(toGrid, flip) {
           const pic = (v0 * F[c0] + v1 * F[c1] + v2 * F[c2] + v3 * F[c3] + v4 * F[c4] + v5 * F[c5] + v6 * F[c6] + v7 * F[c7]) / d;
           const corr = (v0 * (F[c0] - PF[c0]) + v1 * (F[c1] - PF[c1]) + v2 * (F[c2] - PF[c2]) + v3 * (F[c3] - PF[c3]) +
             v4 * (F[c4] - PF[c4]) + v5 * (F[c5] - PF[c5]) + v6 * (F[c6] - PF[c6]) + v7 * (F[c7] - PF[c7])) / d;
-          VEL[o + comp] = (1 - flip) * pic + flip * (VEL[o + comp] + corr);
+          PICV[o + comp] = pic; FLIPV[o + comp] = VEL[o + comp] + corr;
         }
       }
     }
     if (toGrid) {
       for (let c = 0; c < N; c++) if (DF[c] > 0) F[c] /= DF[c];
       for (let c = 0; c < N; c++) if (T[c] === SOLID || (c - step >= 0 && T[c - step] === SOLID)) F[c] = PF[c];
+    }
+  }
+  if (!toGrid) {
+    // adaptive FLIP: calm water uses PIC (no noise), fast/splashing water keeps FLIP's liveliness
+    for (let o = 0; o < np * 3; o += 3) {
+      const sp = Math.hypot(PICV[o], PICV[o + 1], PICV[o + 2]);
+      const t = Math.min(1, Math.max(0, (sp - FLIP_LO) / (FLIP_HI - FLIP_LO)));
+      const fl = flip * t * t * (3 - 2 * t);
+      VEL[o] = (1 - fl) * PICV[o] + fl * FLIPV[o];
+      VEL[o + 1] = (1 - fl) * PICV[o + 1] + fl * FLIPV[o + 1];
+      VEL[o + 2] = (1 - fl) * PICV[o + 2] + fl * FLIPV[o + 2];
     }
   }
 }
@@ -280,26 +296,156 @@ function density() {
   }
 }
 
+// Preconditioned conjugate-gradient pressure solve (replaces Gauss-Seidel)
+let PR, RR, ZZ, DIR, AQ, DIAG, FL, nFl = 0;
 function solve(iters) {
   PU.set(U); PV.set(V); PW.set(Wf);
-  const omega = 1.9;
-  for (let it = 0; it < iters; it++) {
-    for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) {
-      let c = 1 + nx * (j + ny * k);
-      for (let i = 1; i < nx - 1; i++, c++) {
-        if (T[c] !== FLUID) continue;
-        const sx0 = S[c - 1], sx1 = S[c + 1], sy0 = S[c - nx], sy1 = S[c + nx], sz0 = S[c - nxy], sz1 = S[c + nxy];
-        const s = sx0 + sx1 + sy0 + sy1 + sz0 + sz1;
-        if (s === 0) continue;
-        let div = U[c + 1] - U[c] + V[c + nx] - V[c] + Wf[c + nxy] - Wf[c];
-        if (rest > 0) { const cmp = DEN[c] - rest; if (cmp > 0) div -= 1.0 * cmp; }
-        const p = -div / s * omega;
-        U[c] -= sx0 * p; U[c + 1] += sx1 * p;
-        V[c] -= sy0 * p; V[c + nx] += sy1 * p;
-        Wf[c] -= sz0 * p; Wf[c + nxy] += sz1 * p;
-      }
+  if (!PR || PR.length !== N) {
+    PR = new Float32Array(N); RR = new Float32Array(N); ZZ = new Float32Array(N);
+    DIR = new Float32Array(N); AQ = new Float32Array(N); DIAG = new Float32Array(N); FL = new Int32Array(N);
+  }
+  nFl = 0;
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) {
+    let c = 1 + nx * (j + ny * k);
+    for (let i = 1; i < nx - 1; i++, c++) {
+      if (T[c] !== FLUID) continue;
+      const s = S[c - 1] + S[c + 1] + S[c - nx] + S[c + nx] + S[c - nxy] + S[c + nxy];
+      if (s === 0) continue;
+      FL[nFl++] = c; DIAG[c] = s;
+      let div = U[c + 1] - U[c] + V[c + nx] - V[c] + Wf[c + nxy] - Wf[c];
+      if (rest > 0) { const cmp = DEN[c] - rest; if (cmp > 0) div -= DRIFT * cmp; }
+      RR[c] = -div;
     }
   }
+  PR.fill(0);
+  for (let q = 0; q < nFl; q++) { const c = FL[q]; ZZ[c] = RR[c] / DIAG[c]; DIR[c] = ZZ[c]; }
+  let rz = 0; for (let q = 0; q < nFl; q++) { const c = FL[q]; rz += RR[c] * ZZ[c]; }
+  let r0 = 0; for (let q = 0; q < nFl; q++) r0 = Math.max(r0, Math.abs(RR[FL[q]]));
+  if (r0 > 1e-6) {
+    for (let it = 0; it < iters; it++) {
+      let pAp = 0;
+      for (let q = 0; q < nFl; q++) {
+        const c = FL[q];
+        let a = DIAG[c] * DIR[c];
+        if (T[c - 1] === FLUID) a -= DIR[c - 1]; if (T[c + 1] === FLUID) a -= DIR[c + 1];
+        if (T[c - nx] === FLUID) a -= DIR[c - nx]; if (T[c + nx] === FLUID) a -= DIR[c + nx];
+        if (T[c - nxy] === FLUID) a -= DIR[c - nxy]; if (T[c + nxy] === FLUID) a -= DIR[c + nxy];
+        AQ[c] = a; pAp += DIR[c] * a;
+      }
+      if (pAp <= 0) break;
+      const alpha = rz / pAp;
+      let rmax = 0;
+      for (let q = 0; q < nFl; q++) {
+        const c = FL[q];
+        PR[c] += alpha * DIR[c]; RR[c] -= alpha * AQ[c];
+        const ar = Math.abs(RR[c]); if (ar > rmax) rmax = ar;
+      }
+      if (rmax < 1e-4 * r0 + 1e-7) break;
+      let rzn = 0;
+      for (let q = 0; q < nFl; q++) { const c = FL[q]; ZZ[c] = RR[c] / DIAG[c]; rzn += RR[c] * ZZ[c]; }
+      const beta = rzn / rz; rz = rzn;
+      for (let q = 0; q < nFl; q++) { const c = FL[q]; DIR[c] = ZZ[c] + beta * DIR[c]; }
+    }
+  }
+  // apply the pressure gradient on faces between two non-solid cells (air pressure = 0)
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) {
+    let c = 1 + nx * (j + ny * k);
+    for (let i = 1; i < nx - 1; i++, c++) {
+      const pc = T[c] === FLUID ? PR[c] : 0;
+      // face between c-1 and c (U[c]), c-nx and c (V[c]), c-nxy and c (Wf[c])
+      if (S[c] && S[c - 1] && (T[c] === FLUID || T[c - 1] === FLUID)) U[c] -= pc - (T[c - 1] === FLUID ? PR[c - 1] : 0);
+      if (S[c] && S[c - nx] && (T[c] === FLUID || T[c - nx] === FLUID)) V[c] -= pc - (T[c - nx] === FLUID ? PR[c - nx] : 0);
+      if (S[c] && S[c - nxy] && (T[c] === FLUID || T[c - nxy] === FLUID)) Wf[c] -= pc - (T[c - nxy] === FLUID ? PR[c - nxy] : 0);
+    }
+  }
+  for (let q = 0; q < nFl; q++) DIAG[FL[q]] = 0;
+}
+
+
+// ---- spray: small droplets torn off fast-moving surface water (diffuse particles)
+const MAXS = 1500;
+const SP = new Float32Array(MAXS * 3), SV = new Float32Array(MAXS * 3), SR = new Float32Array(MAXS);
+const SL = new Float32Array(MAXS), SS = new Uint8Array(MAXS), SW = new Int8Array(MAXS);
+let sCursor = 0;
+const cellAt = (x, y, z) => {
+  const i = Math.floor((x - ox) * inv), j = Math.floor((y - oy) * inv), k = Math.floor((z - oz) * inv);
+  if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) return -1;
+  return i + nx * (j + ny * k);
+};
+function spawnSpray(x, y, z, vx, vy, vz) {
+  for (let q = 0; q < MAXS; q++) {
+    const i = (sCursor + q) % MAXS;
+    if (SS[i] === 0) {
+      SS[i] = 1; SL[i] = 0; SR[i] = h * (0.08 + Math.random() * 0.18);
+      SP[i * 3] = x; SP[i * 3 + 1] = y; SP[i * 3 + 2] = z;
+      SV[i * 3] = vx; SV[i * 3 + 1] = vy; SV[i * 3 + 2] = vz;
+      sCursor = i + 1; return;
+    }
+  }
+}
+function emitSpray(dt) {
+  const VS = 1.1;                                     // units/s ≈ 22 cm/s
+  for (let o = 0; o < np * 3; o += 3) {
+    const vx = VEL[o], vy = VEL[o + 1], vz = VEL[o + 2];
+    const sp = Math.hypot(vx, vy, vz);
+    if (sp < VS) continue;
+    // only where the water is about to leave into air
+    const ahead = cellAt(P[o] + vx / sp * h, P[o + 1] + vy / sp * h, P[o + 2] + vz / sp * h);
+    if (ahead < 0 || T[ahead] !== AIR) continue;
+    let n = (sp - VS) * 2.5 * dt * 60 * 0.06;
+    while (n > 0) {
+      if (Math.random() < n) {
+        const j = 0.25 * sp;
+        spawnSpray(P[o], P[o + 1], P[o + 2],
+          vx * (1 + Math.random() * 0.25) + (Math.random() - 0.5) * j,
+          vy * (1 + Math.random() * 0.25) + (Math.random() - 0.5) * j,
+          vz * (1 + Math.random() * 0.25) + (Math.random() - 0.5) * j);
+      }
+      n -= 1;
+    }
+  }
+}
+const WALLN = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]];
+function moveSpray(dt, g) {
+  const drag = Math.exp(-dt * 0.8);
+  for (let i = 0; i < MAXS; i++) {
+    if (SS[i] === 0) continue;
+    const o = i * 3;
+    SL[i] += dt;
+    if (SS[i] === 1) {                                 // flying
+      SV[o] = (SV[o] + g[0] * dt) * drag; SV[o + 1] = (SV[o + 1] + g[1] * dt) * drag; SV[o + 2] = (SV[o + 2] + g[2] * dt) * drag;
+      SP[o] += SV[o] * dt; SP[o + 1] += SV[o + 1] * dt; SP[o + 2] += SV[o + 2] * dt;
+      const c = cellAt(SP[o], SP[o + 1], SP[o + 2]);
+      if (SL[i] > 0.04 && c >= 0 && T[c] === FLUID) { SS[i] = 0; continue; }   // fell back in
+      let w = -1;
+      if (SP[o] > W / 2) { SP[o] = W / 2; w = 0; } else if (SP[o] < -W / 2) { SP[o] = -W / 2; w = 1; }
+      if (SP[o + 1] > H / 2) { SP[o + 1] = H / 2; w = 2; } else if (SP[o + 1] < -H / 2) { SP[o + 1] = -H / 2; w = 3; }
+      if (SP[o + 2] < -D) { SP[o + 2] = -D; w = 4; } else if (SP[o + 2] > -0.001) { SP[o + 2] = -0.001; w = 5; }
+      if (w >= 0) { SS[i] = 2; SW[i] = w; SL[i] = 0; SR[i] *= 1.3; }
+    } else {                                           // stuck on a wall / the screen glass: creep down
+      const wn = WALLN[SW[i]], an = g[0] * wn[0] + g[1] * wn[1] + g[2] * wn[2];
+      const k = SR[i] * 6;
+      SP[o] += (g[0] - an * wn[0]) * k * dt; SP[o + 1] += (g[1] - an * wn[1]) * k * dt; SP[o + 2] += (g[2] - an * wn[2]) * k * dt;
+      SP[o] = Math.max(-W / 2, Math.min(W / 2, SP[o]));
+      SP[o + 1] = Math.max(-H / 2, Math.min(H / 2, SP[o + 1]));
+      SP[o + 2] = Math.max(-D, Math.min(-0.001, SP[o + 2]));
+      const c = cellAt(SP[o] + wn[0] * h * 0.6, SP[o + 1] + wn[1] * h * 0.6, SP[o + 2] + wn[2] * h * 0.6);   // the cell just inside the wall
+      if ((c >= 0 && T[c] === FLUID) || SL[i] > 1.6 + (i % 5) * 0.35) SS[i] = 0;
+    }
+  }
+}
+function packSpray() {
+  let m = 0;
+  for (let i = 0; i < MAXS; i++) if (SS[i]) m++;
+  const out = new Float32Array(m * 5);
+  let q = 0;
+  for (let i = 0; i < MAXS; i++) {
+    if (!SS[i]) continue;
+    out[q++] = SP[i * 3]; out[q++] = SP[i * 3 + 1]; out[q++] = SP[i * 3 + 2]; out[q++] = SR[i];
+    const life = 1.6 + (i % 5) * 0.35;
+    out[q++] = SS[i] === 2 ? -Math.min(1, (life - SL[i]) / 0.6) : 1;
+  }
+  return out;
 }
 
 function poke(p, dir, radius, strength) {
@@ -322,17 +468,26 @@ onmessage = e => {
     const t0 = performance.now();
     const sub = m.sub, dt = m.dt / sub;
     for (let s = 0; s < sub; s++) {
-      integrate(dt, m.g);
-      pushApart(2);
-      collide();
+      for (let o = 0; o < np * 3; o += 3) { VEL[o] += m.g[0] * dt; VEL[o + 1] += m.g[1] * dt; VEL[o + 2] += m.g[2] * dt; }
       transfer(true, 0);
       density();
       solve(m.iters);
-      transfer(false, 0.92);
+      transfer(false, 0.95);
+      const vmax = 1.4 * h / dt;
+      for (let o = 0; o < np * 3; o += 3) {
+        let vx = VEL[o], vy = VEL[o + 1], vz = VEL[o + 2];
+        const s2 = vx * vx + vy * vy + vz * vz;
+        if (s2 > vmax * vmax) { const k = vmax / Math.sqrt(s2); vx *= k; vy *= k; vz *= k; VEL[o] = vx; VEL[o + 1] = vy; VEL[o + 2] = vz; }
+        P[o] += vx * dt; P[o + 1] += vy * dt; P[o + 2] += vz * dt;
+      }
+      pushApart(2);
+      collide();
+      emitSpray(dt);
+      moveSpray(dt, m.g);
     }
     buildField();
-    const out = new Float32Array(P), field = new Float32Array(FR);
-    postMessage({ type: 'pos', pos: out, field, dims: [rx, ry, rz], ms: performance.now() - t0 }, [out.buffer, field.buffer]);
+    const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
+    postMessage({ type: 'pos', pos: out, field, spray, dims: [rx, ry, rz], ms: performance.now() - t0 }, [out.buffer, field.buffer, spray.buffer]);
   }
 };
 </script>
@@ -514,6 +669,57 @@ function uploadField(fd, dims) {
   }
 }
 
+
+// spray droplets: point sprites, perspective-correct size, drawn over the ray-traced water
+const SPR_VS = `#version 300 es
+in vec4 aP; in float aA;
+uniform vec3 uBox; uniform float uEye, uHpx;
+out float vA; out float vStuck;
+void main() {
+  float s = uEye / (uEye - aP.z);
+  gl_Position = vec4(aP.x * s / (uBox.x * 0.5), aP.y * s / (uBox.y * 0.5), 0.0, 1.0);
+  gl_PointSize = max(2.0, 2.0 * aP.w * s / uBox.y * uHpx);
+  vA = abs(aA); vStuck = aA < 0.0 ? 1.0 : 0.0;
+}`;
+const SPR_FS = `#version 300 es
+precision mediump float;
+in float vA; in float vStuck;
+uniform vec3 uLight;
+out vec4 o;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0; q.y = -q.y;
+  float d2 = dot(q, q);
+  if (d2 > 1.0) discard;
+  vec3 n = vec3(q, sqrt(1.0 - d2));
+  // a water droplet acts like a tiny lens: thin dark edge, light focused on the far side, sharp highlight
+  float rim = pow(1.0 - n.z, 2.2);
+  vec2 lq = -normalize(uLight.xy + vec2(1e-4)) * 0.4;
+  float focus = exp(-dot(q - lq, q - lq) * 9.0);
+  vec3 hv = normalize(uLight + vec3(0.0, 0.0, 1.0));
+  float sp = pow(max(dot(n, hv), 0.0), 80.0);
+  vec3 col = vec3(0.30, 0.42, 0.46) * rim + vec3(0.85, 0.95, 1.0) * focus * 0.5 + vec3(1.0) * sp * 1.5;
+  float a = clamp(0.06 + 0.55 * rim + 0.35 * focus + sp, 0.0, 1.0) * smoothstep(1.0, 0.85, sqrt(d2)) * vA;
+  if (vStuck > 0.5) a *= 0.8;
+  o = vec4(col * a, a);
+}`;
+let sprProg, SU = {};
+{
+  sprProg = gl.createProgram();
+  gl.attachShader(sprProg, compile(gl.VERTEX_SHADER, SPR_VS));
+  gl.attachShader(sprProg, compile(gl.FRAGMENT_SHADER, SPR_FS));
+  gl.bindAttribLocation(sprProg, 0, 'aP'); gl.bindAttribLocation(sprProg, 1, 'aA');
+  gl.linkProgram(sprProg);
+  if (!gl.getProgramParameter(sprProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(sprProg));
+  for (const nm of ['uBox', 'uEye', 'uHpx', 'uLight']) SU[nm] = gl.getUniformLocation(sprProg, nm);
+}
+const sprVAO = gl.createVertexArray(), sprBuf = gl.createBuffer();
+gl.bindVertexArray(sprVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, sprBuf);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 20, 0);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 16);
+gl.bindVertexArray(null);
+let sprayData = null, sprayUploaded = null;
+
 // ---------------- sensors ----------------
 const f = [0, 9.81, 0], fSlow = [0, 9.81, 0];
 let fInit = false, sensorAlive = false, lastT = 0;
@@ -532,7 +738,9 @@ let demo = { roll: 0, pitch: 0.75 }, running = false, tAll = 0;
 function upNow() {
   if (sensorAlive) {
     const s = +$('sens').value;
-    return [fSlow[0] + s * (f[0] - fSlow[0]), fSlow[1] + s * (f[1] - fSlow[1]), fSlow[2] + s * (f[2] - fSlow[2])];
+    const dyn = [f[0] - fSlow[0], f[1] - fSlow[1], f[2] - fSlow[2]], m = len(dyn);
+    const k = m > 1e-6 ? s * Math.max(0, m - 0.25) / m : 0;     // dead-zone: hand tremor doesn't stir the water
+    return [fSlow[0] + k * dyn[0], fSlow[1] + k * dyn[1], fSlow[2] + k * dyn[2]];
   }
   const r = demo.roll, p = demo.pitch, g = 9.81;
   return [-Math.sin(r) * Math.cos(p) * g, Math.cos(r) * Math.cos(p) * g, Math.sin(p) * g];
@@ -553,6 +761,7 @@ function startWorker() {
     else if (m.type === 'pos') {
       latest = m.pos; simMs = m.ms; workerBusy = false;
       uploadField(m.field, m.dims); haveField = true;
+      sprayData = m.spray;
     }
   };
   worker.onerror = err => fail('유체 계산을 시작하지 못했어요: ' + err.message);
@@ -662,6 +871,21 @@ function draw(up) {
   gl.uniform1f(U.uIso, haveField ? 0.5 : 1e9);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  if (sprayData && sprayData.length) {
+    if (sprayUploaded !== sprayData) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, sprBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, sprayData, gl.DYNAMIC_DRAW);
+      sprayUploaded = sprayData;
+    }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(sprProg);
+    gl.uniform3f(SU.uBox, W, H, D); gl.uniform1f(SU.uEye, EYE); gl.uniform1f(SU.uHpx, canvas.height);
+    gl.uniform3fv(SU.uLight, L);
+    gl.bindVertexArray(sprVAO);
+    gl.drawArrays(gl.POINTS, 0, sprayData.length / 5);
+    gl.disable(gl.BLEND);
+  }
 }
 
 // ---------------- main loop ----------------
@@ -680,11 +904,11 @@ function frame(now) {
     const simDt = Math.min(1 / 30, (now - lastSend) / 1000);
     lastSend = now;
     workerBusy = true;
-    worker.postMessage({ type: 'step', dt: simDt, sub: 2, iters: 30, g: [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE] });
+    worker.postMessage({ type: 'step', dt: simDt, sub: Math.min(4, Math.max(2, Math.ceil(simDt * 120))), iters: 40, g: [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE] });
   }
   draw(up);
   if ($('showhud').checked && running)
-    $('hud').textContent = `입자 ${np}  화면 ${fps.toFixed(0)}fps  계산 ${simMs.toFixed(1)}ms` +
+    $('hud').textContent = `입자 ${np}  물방울 ${sprayData ? sprayData.length / 5 : 0}  화면 ${fps.toFixed(0)}fps  계산 ${simMs.toFixed(1)}ms` +
       (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}` : '');
 }
 requestAnimationFrame(frame);
