@@ -53,7 +53,7 @@
   <label>물의 양 <input id="fill" type="range" min="0.1" max="0.6" step="0.01" value="0.35"></label>
   <label>상자 깊이 <input id="depth" type="range" min="0.25" max="1.0" step="0.05" value="0.6"></label>
   <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="2"><span id="sensv">2.0</span></label>
-  <label>품질 <select id="quality"><option value="24">가볍게</option><option value="30" selected>보통</option><option value="38">고화질</option></select></label>
+  <label>품질 <select id="quality"><option value="20">가볍게</option><option value="26" selected>보통</option><option value="32">고화질</option></select></label>
   <label>센서 값·속도 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
@@ -216,7 +216,8 @@ const FWD = new Int8Array([0,0,0, 1,0,0, -1,1,0, 0,1,0, 1,1,0, -1,-1,1, 0,-1,1, 
 // raises the low columns. Without this the particles can lock into a slightly sloped "pile".
 const LB = 24;
 let LMAX = new Float32Array(LB * LB), LCNT = new Int32Array(LB * LB), LBIN = new Int32Array(0);
-function level(dt, g) {
+let steadyT = 0, prevG = null;
+function level(dt, g, steady) {
   const gl = Math.hypot(g[0], g[1], g[2]);
   if (gl < 1e-3) return;
   const u = [-g[0] / gl, -g[1] / gl, -g[2] / gl];
@@ -238,7 +239,7 @@ function level(dt, g) {
     if (s > LMAX[b]) LMAX[b] = s;
     if (VEL[o] * VEL[o] + VEL[o + 1] * VEL[o + 1] + VEL[o + 2] * VEL[o + 2] < 0.09) calm++;
   }
-  if (calm < np * 0.9) return;                       // only once the water has mostly settled
+  if (calm < np * 0.75 && steady < 0.6) return;      // only once the water has mostly settled (or the phone is held still)
   let sum = 0, n = 0;
   for (let b = 0; b < LB * LB; b++) if (LCNT[b] >= 3) { sum += LMAX[b]; n++; }
   if (n < 3) return;
@@ -250,7 +251,7 @@ function level(dt, g) {
     if (ex <= 0.002) continue;
     const s = P[o] * u[0] + P[o + 1] * u[1] + P[o + 2] * u[2];
     if (s < LMAX[b] - 3 * r) continue;                // only the top layer of that column
-    const k = Math.min(ex, 0.03) * 4.0;
+    const k = Math.min(ex, 0.03) * (steady > 0.6 ? 6.0 : 4.0);
     VEL[o] -= u[0] * k; VEL[o + 1] -= u[1] * k; VEL[o + 2] -= u[2] * k;
   }
 }
@@ -518,13 +519,19 @@ onmessage = e => {
   if (m.type === 'step') {
     const t0 = performance.now();
     const sub = m.sub, dt = m.dt / sub;
+    // is the phone being held still? (gravity unchanged) -> let the water come to rest like real water does
+    const gm = Math.hypot(m.g[0], m.g[1], m.g[2]) || 1;
+    if (prevG && Math.hypot(m.g[0] - prevG[0], m.g[1] - prevG[1], m.g[2] - prevG[2]) < 0.01 * gm) steadyT += m.dt; else steadyT = 0;
+    prevG = m.g.slice();
+    const damp = steadyT > 1.0 ? Math.exp(-dt * Math.min(2.5, (steadyT - 1.0) * 2.5)) : 1;
     for (let s = 0; s < sub; s++) {
       for (let o = 0; o < np * 3; o += 3) { VEL[o] += m.g[0] * dt; VEL[o + 1] += m.g[1] * dt; VEL[o + 2] += m.g[2] * dt; }
       transfer(true, 0);
       density();
       solve(m.iters);
       transfer(false, 0.95);
-      level(dt, m.g);
+      level(dt, m.g, steadyT);
+      if (damp < 1) for (let o = 0; o < np * 3; o++) VEL[o] *= damp;
       const vmax = 1.4 * h / dt;
       for (let o = 0; o < np * 3; o += 3) {
         let vx = VEL[o], vy = VEL[o + 1], vz = VEL[o + 2];
@@ -786,12 +793,21 @@ function onMotion(e) {
   const a1 = 1 - Math.exp(-dt / 0.04), a2 = 1 - Math.exp(-dt / 1.0);
   for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
 }
-let demo = { roll: 0, pitch: 0.75 }, running = false, tAll = 0;
+let demo = { roll: 0, pitch: 0.75 }, running = false, tAll = 0, stillSince = 0, gLock = null;
 function upNow() {
   if (sensorAlive) {
     const s = +$('sens').value;
     const dyn = [f[0] - fSlow[0], f[1] - fSlow[1], f[2] - fSlow[2]], m = len(dyn);
-    const k = m > 1e-6 ? s * Math.max(0, m - 0.25) / m : 0;     // dead-zone: hand tremor doesn't stir the water
+    // rest lock: real sensors never read perfectly still, so once the phone has been held still for a
+    // moment, freeze gravity's direction. It only moves again on a real tilt (>1.5°) or a real shake.
+    const now = performance.now();
+    if (m < 0.35) { if (!stillSince) stillSince = now; } else if (m > 0.6) { stillSince = 0; gLock = null; }
+    if (stillSince && now - stillSince > 400) {
+      const d = norm(fSlow);
+      if (!gLock || d[0] * gLock[0] + d[1] * gLock[1] + d[2] * gLock[2] < Math.cos(1.5 * Math.PI / 180)) gLock = d;
+      return [gLock[0] * 9.81, gLock[1] * 9.81, gLock[2] * 9.81];
+    }
+    const k = m > 1e-6 ? s * Math.max(0, m - 0.4) / m : 0;      // dead-zone: hand tremor doesn't stir the water
     return [fSlow[0] + k * dyn[0], fSlow[1] + k * dyn[1], fSlow[2] + k * dyn[2]];
   }
   const r = demo.roll, p = demo.pitch, g = 9.81;
@@ -799,7 +815,7 @@ function upNow() {
 }
 
 // ---------------- fluid worker ----------------
-const QUALITY = { 24: { scale: 0.75 }, 30: { scale: 1.0 }, 38: { scale: 1.0 } };
+const QUALITY = { 20: { scale: 0.75 }, 26: { scale: 1.0 }, 32: { scale: 1.0 } };
 let worker = null, workerBusy = false, np = 0, simMs = 0, cellH = 1 / 30;
 let latest = null, haveField = false;
 function startWorker() {
@@ -853,11 +869,11 @@ addEventListener('pointerup', e => {
 });
 
 // ---------------- UI ----------------
-const st = JSON.parse(localStorage.getItem('mw4') || '{}');
+const st = JSON.parse(localStorage.getItem('mw5') || '{}');
 for (const k of ['fill', 'depth', 'sens', 'quality']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
 function saveSettings() {
-  localStorage.setItem('mw4', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
+  localStorage.setItem('mw5', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
     quality: $('quality').value, hud: $('showhud').checked }));
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
@@ -895,8 +911,8 @@ $('start').onclick = async () => {
 
 // ---------------- sizing ----------------
 function resize() {
-  const q = QUALITY[$('quality').value] || QUALITY[30];
-  const dpr = Math.min(devicePixelRatio || 1, $('quality').value === '38' ? 2 : 1.5) * q.scale;
+  const q = QUALITY[$('quality').value] || QUALITY[26];
+  const dpr = Math.min(devicePixelRatio || 1, $('quality').value === '32' ? 2 : 1.5) * q.scale;
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   W = innerWidth / innerHeight * H;
