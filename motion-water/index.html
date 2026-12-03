@@ -120,7 +120,7 @@ function initField() {
   rx = Math.max(4, Math.round(W / vs)); ry = Math.max(4, Math.round(H / vs)); rz = Math.max(4, Math.round(D / vs));
   FR = new Float32Array(rx * ry * rz); TMP = new Float32Array(rx * ry * rz);
 }
-function buildField() {
+function buildField(extra = 0) {
   FR.fill(0);
   const sx = rx / W, sy = ry / H, sz = rz / D, R = 1.7, R2 = R * R, amp = 1.0, rxy = rx * ry;
   for (let o = 0; o < np * 3; o += 3) {
@@ -149,8 +149,10 @@ function buildField() {
       dst[a] = 0.25 * l + 0.5 * src[a] + 0.25 * r;
     }
   };
-  pass(FR, TMP, 1, 0, rx); pass(TMP, FR, rx, 0, ry); pass(FR, TMP, rxy, 0, rz);
-  FR.set(TMP);
+  for (let n = 0; n <= extra; n++) {               // extra passes: smoother glassy surface for water at rest
+    pass(FR, TMP, 1, 0, rx); pass(TMP, FR, rx, 0, ry); pass(FR, TMP, rxy, 0, rz);
+    FR.set(TMP);
+  }
 }
 
 function integrate(dt, g) {
@@ -216,7 +218,7 @@ const FWD = new Int8Array([0,0,0, 1,0,0, -1,1,0, 0,1,0, 1,1,0, -1,-1,1, 0,-1,1, 
 // raises the low columns. Without this the particles can lock into a slightly sloped "pile".
 const LB = 24;
 let LMAX = new Float32Array(LB * LB), LCNT = new Int32Array(LB * LB), LBIN = new Int32Array(0);
-let steadyT = 0, prevG = null;
+let steadyT = 0, steadySince = 0, prevG = null, asleep = false;
 function level(dt, g, steady) {
   const gl = Math.hypot(g[0], g[1], g[2]);
   if (gl < 1e-3) return;
@@ -515,15 +517,21 @@ function poke(p, dir, radius, strength) {
 onmessage = e => {
   const m = e.data;
   if (m.type === 'init') { init(m); postMessage({ type: 'ready', np }); return; }
-  if (m.type === 'poke') { poke(m.p, m.dir, m.radius, m.strength); return; }
+  if (m.type === 'poke') { poke(m.p, m.dir, m.radius, m.strength); steadyT = 0; asleep = false; return; }
   if (m.type === 'step') {
     const t0 = performance.now();
     const sub = m.sub, dt = m.dt / sub;
     // is the phone being held still? (gravity unchanged) -> let the water come to rest like real water does
     const gm = Math.hypot(m.g[0], m.g[1], m.g[2]) || 1;
-    if (prevG && Math.hypot(m.g[0] - prevG[0], m.g[1] - prevG[1], m.g[2] - prevG[2]) < 0.01 * gm) steadyT += m.dt; else steadyT = 0;
+    const tNow = performance.now();                    // real (wall-clock) time, so slow phones settle just as quickly
+    if (prevG && Math.hypot(m.g[0] - prevG[0], m.g[1] - prevG[1], m.g[2] - prevG[2]) < 0.01 * gm) { if (!steadyT) steadySince = tNow; steadyT = Math.max(1e-3, (tNow - steadySince) / 1000); } else steadyT = 0;
     prevG = m.g.slice();
-    const damp = steadyT > 1.0 ? Math.exp(-dt * Math.min(2.5, (steadyT - 1.0) * 2.5)) : 1;
+    // real water at rest is perfectly still, but a particle pile on a slanted bottom keeps creeping.
+    // so: phone still for 1 s -> damp the motion; ~3 s -> the water is asleep (no computing at all)
+    // until the phone tilts/moves or the water is touched.
+    if (steadyT === 0) asleep = false;
+    if (asleep) { postMessage({ type: 'idle' }); return; }
+    const damp = steadyT > 1.0 ? Math.exp(-dt * Math.min(6, (steadyT - 1.0) * 3)) : 1;
     for (let s = 0; s < sub; s++) {
       for (let o = 0; o < np * 3; o += 3) { VEL[o] += m.g[0] * dt; VEL[o + 1] += m.g[1] * dt; VEL[o + 2] += m.g[2] * dt; }
       transfer(true, 0);
@@ -544,7 +552,11 @@ onmessage = e => {
       emitSpray(dt);
       moveSpray(dt, m.g);
     }
-    buildField();
+    if (steadyT > 3.0 && !asleep) {
+      let v2 = 0; for (let o = 0; o < np * 3; o++) v2 += VEL[o] * VEL[o];
+      if (v2 / np < 0.0004 || steadyT > 4.0) asleep = true;   // rms speed < 2 cm/s (screen-scale)
+    }
+    buildField(asleep ? 4 : steadyT > 1.5 ? Math.min(4, Math.floor((steadyT - 1.5) * 2)) : 0);
     const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
     postMessage({ type: 'pos', pos: out, field, spray, dims: [rx, ry, rz], ms: performance.now() - t0 }, [out.buffer, field.buffer, spray.buffer]);
   }
@@ -816,7 +828,7 @@ function upNow() {
 
 // ---------------- fluid worker ----------------
 const QUALITY = { 20: { scale: 0.75 }, 26: { scale: 1.0 }, 32: { scale: 1.0 } };
-let worker = null, workerBusy = false, np = 0, simMs = 0, cellH = 1 / 30;
+let worker = null, workerBusy = false, np = 0, simMs = 0, simIdle = false, cellH = 1 / 30;
 let latest = null, haveField = false;
 function startWorker() {
   if (worker) worker.terminate();
@@ -826,8 +838,9 @@ function startWorker() {
   worker.onmessage = e => {
     const m = e.data;
     if (m.type === 'ready') { np = m.np; workerBusy = false; }
+    else if (m.type === 'idle') { workerBusy = false; simIdle = true; }
     else if (m.type === 'pos') {
-      latest = m.pos; simMs = m.ms; workerBusy = false;
+      latest = m.pos; simMs = m.ms; workerBusy = false; simIdle = false;
       uploadField(m.field, m.dims); haveField = true;
       sprayData = m.spray;
     }
@@ -976,7 +989,7 @@ function frame(now) {
   }
   draw(up);
   if ($('showhud').checked && running)
-    $('hud').textContent = `입자 ${np}  물방울 ${sprayData ? sprayData.length / 5 : 0}  화면 ${fps.toFixed(0)}fps  계산 ${simMs.toFixed(1)}ms` +
+    $('hud').textContent = `입자 ${np}  물방울 ${sprayData ? sprayData.length / 5 : 0}  화면 ${fps.toFixed(0)}fps  계산 ${simIdle ? '쉬는 중' : simMs.toFixed(1) + 'ms'}  ${gLock ? '고정' : '센서'}` +
       (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}` : '');
 }
 requestAnimationFrame(frame);
