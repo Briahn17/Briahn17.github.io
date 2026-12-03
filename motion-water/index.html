@@ -13,9 +13,10 @@
     color: #eef6f8; touch-action: none; user-select: none; -webkit-user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; gap: 18px; background: rgba(8, 14, 18, .66); text-align: center; padding: 24px; }
+    justify-content: center; gap: 18px; background: rgba(8, 14, 18, .62); text-align: center; padding: 24px; }
   #overlay h1 { margin: 0; font-size: 28px; font-weight: 700; }
   #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .9; font-size: 15px; }
+  #overlay a { color: #9fe3f7; }
   button { font: inherit; border: 0; border-radius: 999px; padding: 14px 28px; font-size: 17px;
     font-weight: 600; background: #5cc8e8; color: #032430; cursor: pointer; }
   #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
@@ -26,8 +27,10 @@
     font-size: 15px; max-width: 420px; margin: 0 auto; }
   #panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
   #panel input[type=range] { flex: 1; }
+  #panel select { font: inherit; padding: 4px 8px; border-radius: 8px; }
   #panel .row { display: flex; gap: 8px; margin-top: 12px; }
   #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #1f4552; color: #eef6f8; }
+  #panel .note { font-size: 12px; opacity: .6; margin-top: 8px; }
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
     font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
@@ -40,429 +43,497 @@
 <div id="overlay">
   <h1>💧 물결</h1>
   <p>휴대폰 화면 뒤에 물이 담긴 투명한 상자가 있다고 생각해 보세요.
-     세우면 물이 아래로, 눕히면 바닥에 얇게 깔리고, 차가 흔들리면 그대로 출렁여요.
-     눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰 멀미를 줄이려는 앱이에요.</p>
-  <p style="font-size:13px;opacity:.65">화면을 톡 치면 물방울이 떨어져요. 컴퓨터에서는 드래그로 기울여 볼 수 있어요.</p>
+     물은 수천 개의 입자로 실제 유체 방정식을 풀어 움직여요. 기울이면 흐르고, 흔들면 튀고, 눕히면 바닥에 깔려요.</p>
+  <p style="font-size:13px;opacity:.65">화면을 톡 치면 그 자리를 손가락으로 찌른 것처럼 물이 밀려나요.</p>
   <button id="start">시작하기</button>
 </div>
 
 <button id="gear" aria-label="설정">⚙︎</button>
 <div id="panel">
-  <label>물의 양 <input id="fill" type="range" min="0.1" max="0.8" step="0.01" value="0.4"></label>
-  <label>상자 깊이 <input id="depth" type="range" min="0.2" max="1.2" step="0.05" value="0.6"></label>
+  <label>물의 양 <input id="fill" type="range" min="0.1" max="0.6" step="0.01" value="0.35"></label>
+  <label>상자 깊이 <input id="depth" type="range" min="0.25" max="1.0" step="0.05" value="0.6"></label>
   <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="2"><span id="sensv">2.0</span></label>
-  <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-  <label>노면 진동 물결 <input id="vib" type="checkbox" checked></label>
-  <label>센서 값 표시 <input id="showhud" type="checkbox"></label>
+  <label>품질 <select id="quality"><option value="24">가볍게</option><option value="30" selected>보통</option><option value="38">고화질</option></select></label>
+  <label>센서 값·속도 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
-    <button id="reset">잔잔하게</button>
+    <button id="reset">물 다시 채우기</button>
   </div>
+  <div class="note">끊기면 품질을 "가볍게"로 낮춰 보세요. <a href="classic.html" style="color:#9fe3f7">예전 버전</a></div>
 </div>
+
+<!-- ================= FLIP fluid solver (runs in a Web Worker) ================= -->
+<script id="flip-worker" type="text/js-worker">
+'use strict';
+const SOLID = 2, FLUID = 0, AIR = 1;
+let W, H, D, h, inv, nx, ny, nz, N, nxy, ox, oy, oz;
+let U, V, Wf, PU, PV, PW, DU, DV, DW, S, T, DEN, rest = 0;
+let np = 0, P, VEL, r;
+let hs, hnx, hny, hnz, hFirst, hIds, pCell;
+
+function init(c) {
+  W = c.W; H = c.H; D = c.D; h = c.h; inv = 1 / h;
+  nx = Math.ceil(W * inv) + 2; ny = Math.ceil(H * inv) + 2; nz = Math.ceil(D * inv) + 2;
+  N = nx * ny * nz; nxy = nx * ny;
+  ox = -nx * h / 2; oy = -ny * h / 2; oz = -D / 2 - nz * h / 2;
+  U = new Float32Array(N); V = new Float32Array(N); Wf = new Float32Array(N);
+  PU = new Float32Array(N); PV = new Float32Array(N); PW = new Float32Array(N);
+  DU = new Float32Array(N); DV = new Float32Array(N); DW = new Float32Array(N);
+  S = new Float32Array(N); T = new Int8Array(N); DEN = new Float32Array(N);
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const inside = i > 0 && j > 0 && k > 0 && i < nx - 1 && j < ny - 1 && k < nz - 1;
+    S[i + nx * (j + ny * k)] = inside ? 1 : 0;
+  }
+  r = 0.3 * h;
+  // seed particles on a lattice, keep the lowest `fill` fraction along gravity
+  const sp = 2 * r, pts = [];
+  for (let z = -D + r; z <= -r; z += sp)
+    for (let y = -H / 2 + r; y <= H / 2 - r; y += sp)
+      for (let x = -W / 2 + r; x <= W / 2 - r; x += sp) pts.push(x, y, z);
+  const m = pts.length / 3, up = c.up, order = new Array(m);
+  for (let i = 0; i < m; i++) order[i] = i;
+  const pr = i => pts[i * 3] * up[0] + pts[i * 3 + 1] * up[1] + pts[i * 3 + 2] * up[2];
+  order.sort((a, b) => pr(a) - pr(b));
+  np = Math.round(m * c.fill);
+  P = new Float32Array(np * 3); VEL = new Float32Array(np * 3);
+  for (let i = 0; i < np; i++) {
+    const o = order[i];
+    P[i * 3] = pts[o * 3] + (Math.random() - 0.5) * r * 0.2;
+    P[i * 3 + 1] = pts[o * 3 + 1] + (Math.random() - 0.5) * r * 0.2;
+    P[i * 3 + 2] = pts[o * 3 + 2] + (Math.random() - 0.5) * r * 0.2;
+  }
+  hs = 2.2 * r;
+  hnx = Math.ceil(W / hs) + 1; hny = Math.ceil(H / hs) + 1; hnz = Math.ceil(D / hs) + 1;
+  hFirst = new Int32Array(hnx * hny * hnz + 1); hIds = new Int32Array(np); pCell = new Int32Array(np);
+  rest = 0;
+}
+
+function integrate(dt, g) {
+  const vmax = 1.4 * h / dt;
+  for (let i = 0, o = 0; i < np; i++, o += 3) {
+    let vx = VEL[o] + g[0] * dt, vy = VEL[o + 1] + g[1] * dt, vz = VEL[o + 2] + g[2] * dt;
+    const s2 = vx * vx + vy * vy + vz * vz;
+    if (s2 > vmax * vmax) { const k = vmax / Math.sqrt(s2); vx *= k; vy *= k; vz *= k; }
+    VEL[o] = vx; VEL[o + 1] = vy; VEL[o + 2] = vz;
+    P[o] += vx * dt; P[o + 1] += vy * dt; P[o + 2] += vz * dt;
+  }
+}
+
+function pushApart(iters) {
+  const nc = hnx * hny * hnz;
+  hFirst.fill(0);
+  for (let i = 0, o = 0; i < np; i++, o += 3) {
+    const xi = Math.min(hnx - 1, Math.max(0, Math.floor((P[o] + W / 2) / hs)));
+    const yi = Math.min(hny - 1, Math.max(0, Math.floor((P[o + 1] + H / 2) / hs)));
+    const zi = Math.min(hnz - 1, Math.max(0, Math.floor((P[o + 2] + D) / hs)));
+    const cidx = xi + hnx * (yi + hny * zi);
+    pCell[i] = cidx; hFirst[cidx]++;
+  }
+  let sum = 0;
+  for (let cI = 0; cI < nc; cI++) { sum += hFirst[cI]; hFirst[cI] = sum; }
+  hFirst[nc] = sum;
+  for (let i = 0; i < np; i++) { const cI = pCell[i]; hFirst[cI]--; hIds[hFirst[cI]] = i; }
+
+  const md = 2 * r, md2 = md * md;
+  for (let it = 0; it < iters; it++) {
+    for (let i = 0; i < np; i++) {
+      const o = i * 3, px = P[o], py = P[o + 1], pz = P[o + 2];
+      const cI = pCell[i], zi = (cI / (hnx * hny)) | 0, rem = cI - zi * hnx * hny, yi = (rem / hnx) | 0, xi = rem - yi * hnx;
+      for (let zz = Math.max(0, zi - 1); zz <= Math.min(hnz - 1, zi + 1); zz++)
+        for (let yy = Math.max(0, yi - 1); yy <= Math.min(hny - 1, yi + 1); yy++)
+          for (let xx = Math.max(0, xi - 1); xx <= Math.min(hnx - 1, xi + 1); xx++) {
+            const cc = xx + hnx * (yy + hny * zz), first = hFirst[cc], last = hFirst[cc + 1];
+            for (let q = first; q < last; q++) {
+              const j = hIds[q];
+              if (j === i) continue;
+              const oj = j * 3;
+              const dx = P[oj] - px, dy = P[oj + 1] - py, dz = P[oj + 2] - pz;
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 > md2 || d2 === 0) continue;
+              const d = Math.sqrt(d2), s = 0.5 * (md - d) / d;
+              P[o] -= dx * s; P[o + 1] -= dy * s; P[o + 2] -= dz * s;
+              P[oj] += dx * s; P[oj + 1] += dy * s; P[oj + 2] += dz * s;
+            }
+          }
+    }
+  }
+}
+
+function collide() {
+  const x0 = -W / 2 + r, x1 = W / 2 - r, y0 = -H / 2 + r, y1 = H / 2 - r, z0 = -D + r, z1 = -r;
+  for (let o = 0; o < np * 3; o += 3) {
+    if (P[o] < x0) { P[o] = x0; VEL[o] = 0; } else if (P[o] > x1) { P[o] = x1; VEL[o] = 0; }
+    if (P[o + 1] < y0) { P[o + 1] = y0; VEL[o + 1] = 0; } else if (P[o + 1] > y1) { P[o + 1] = y1; VEL[o + 1] = 0; }
+    if (P[o + 2] < z0) { P[o + 2] = z0; VEL[o + 2] = 0; } else if (P[o + 2] > z1) { P[o + 2] = z1; VEL[o + 2] = 0; }
+  }
+}
+
+function transfer(toGrid, flip) {
+  if (toGrid) {
+    PU.set(U); PV.set(V); PW.set(Wf);
+    U.fill(0); V.fill(0); Wf.fill(0); DU.fill(0); DV.fill(0); DW.fill(0);
+    for (let c = 0; c < N; c++) T[c] = S[c] === 0 ? SOLID : AIR;
+    for (let o = 0; o < np * 3; o += 3) {
+      const i = Math.floor((P[o] - ox) * inv), j = Math.floor((P[o + 1] - oy) * inv), k = Math.floor((P[o + 2] - oz) * inv);
+      const c = i + nx * (j + ny * k);
+      if (c >= 0 && c < N && T[c] === AIR) T[c] = FLUID;
+    }
+  }
+  for (let comp = 0; comp < 3; comp++) {
+    const F = comp === 0 ? U : comp === 1 ? V : Wf;
+    const PF = comp === 0 ? PU : comp === 1 ? PV : PW;
+    const DF = comp === 0 ? DU : comp === 1 ? DV : DW;
+    const offx = comp === 0 ? 0 : 0.5, offy = comp === 1 ? 0 : 0.5, offz = comp === 2 ? 0 : 0.5;
+    const step = comp === 0 ? 1 : comp === 1 ? nx : nxy;
+    for (let p = 0, o = 0; p < np; p++, o += 3) {
+      let gx = (P[o] - ox) * inv - offx, gy = (P[o + 1] - oy) * inv - offy, gz = (P[o + 2] - oz) * inv - offz;
+      gx = Math.min(nx - 1.001, Math.max(0, gx)); gy = Math.min(ny - 1.001, Math.max(0, gy)); gz = Math.min(nz - 1.001, Math.max(0, gz));
+      const i = gx | 0, j = gy | 0, k = gz | 0, tx = gx - i, ty = gy - j, tz = gz - k, sx = 1 - tx, sy = 1 - ty, sz = 1 - tz;
+      const n0 = i + nx * (j + ny * k);
+      const c0 = n0, c1 = n0 + 1, c2 = n0 + nx, c3 = n0 + nx + 1;
+      const c4 = c0 + nxy, c5 = c1 + nxy, c6 = c2 + nxy, c7 = c3 + nxy;
+      const w0 = sx * sy * sz, w1 = tx * sy * sz, w2 = sx * ty * sz, w3 = tx * ty * sz;
+      const w4 = sx * sy * tz, w5 = tx * sy * tz, w6 = sx * ty * tz, w7 = tx * ty * tz;
+      if (toGrid) {
+        const pv = VEL[o + comp];
+        F[c0] += pv * w0; DF[c0] += w0; F[c1] += pv * w1; DF[c1] += w1;
+        F[c2] += pv * w2; DF[c2] += w2; F[c3] += pv * w3; DF[c3] += w3;
+        F[c4] += pv * w4; DF[c4] += w4; F[c5] += pv * w5; DF[c5] += w5;
+        F[c6] += pv * w6; DF[c6] += w6; F[c7] += pv * w7; DF[c7] += w7;
+      } else {
+        const ok = c => (T[c] !== AIR || (c - step >= 0 && T[c - step] !== AIR)) ? 1 : 0;
+        const v0 = ok(c0) * w0, v1 = ok(c1) * w1, v2 = ok(c2) * w2, v3 = ok(c3) * w3;
+        const v4 = ok(c4) * w4, v5 = ok(c5) * w5, v6 = ok(c6) * w6, v7 = ok(c7) * w7;
+        const d = v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7;
+        if (d > 0) {
+          const pic = (v0 * F[c0] + v1 * F[c1] + v2 * F[c2] + v3 * F[c3] + v4 * F[c4] + v5 * F[c5] + v6 * F[c6] + v7 * F[c7]) / d;
+          const corr = (v0 * (F[c0] - PF[c0]) + v1 * (F[c1] - PF[c1]) + v2 * (F[c2] - PF[c2]) + v3 * (F[c3] - PF[c3]) +
+            v4 * (F[c4] - PF[c4]) + v5 * (F[c5] - PF[c5]) + v6 * (F[c6] - PF[c6]) + v7 * (F[c7] - PF[c7])) / d;
+          VEL[o + comp] = (1 - flip) * pic + flip * (VEL[o + comp] + corr);
+        }
+      }
+    }
+    if (toGrid) {
+      for (let c = 0; c < N; c++) if (DF[c] > 0) F[c] /= DF[c];
+      for (let c = 0; c < N; c++) if (T[c] === SOLID || (c - step >= 0 && T[c - step] === SOLID)) F[c] = PF[c];
+    }
+  }
+}
+
+function density() {
+  DEN.fill(0);
+  for (let o = 0; o < np * 3; o += 3) {
+    let gx = (P[o] - ox) * inv - 0.5, gy = (P[o + 1] - oy) * inv - 0.5, gz = (P[o + 2] - oz) * inv - 0.5;
+    gx = Math.min(nx - 1.001, Math.max(0, gx)); gy = Math.min(ny - 1.001, Math.max(0, gy)); gz = Math.min(nz - 1.001, Math.max(0, gz));
+    const i = gx | 0, j = gy | 0, k = gz | 0, tx = gx - i, ty = gy - j, tz = gz - k, sx = 1 - tx, sy = 1 - ty, sz = 1 - tz;
+    const c = i + nx * (j + ny * k);
+    DEN[c] += sx * sy * sz; DEN[c + 1] += tx * sy * sz; DEN[c + nx] += sx * ty * sz; DEN[c + nx + 1] += tx * ty * sz;
+    DEN[c + nxy] += sx * sy * tz; DEN[c + nxy + 1] += tx * sy * tz; DEN[c + nxy + nx] += sx * ty * tz; DEN[c + nxy + nx + 1] += tx * ty * tz;
+  }
+  if (rest === 0) {
+    let s = 0, n = 0;
+    for (let c = 0; c < N; c++) if (T[c] === FLUID) { s += DEN[c]; n++; }
+    if (n > 0) rest = s / n;
+  }
+}
+
+function solve(iters) {
+  PU.set(U); PV.set(V); PW.set(Wf);
+  const omega = 1.9;
+  for (let it = 0; it < iters; it++) {
+    for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) {
+      let c = 1 + nx * (j + ny * k);
+      for (let i = 1; i < nx - 1; i++, c++) {
+        if (T[c] !== FLUID) continue;
+        const sx0 = S[c - 1], sx1 = S[c + 1], sy0 = S[c - nx], sy1 = S[c + nx], sz0 = S[c - nxy], sz1 = S[c + nxy];
+        const s = sx0 + sx1 + sy0 + sy1 + sz0 + sz1;
+        if (s === 0) continue;
+        let div = U[c + 1] - U[c] + V[c + nx] - V[c] + Wf[c + nxy] - Wf[c];
+        if (rest > 0) { const cmp = DEN[c] - rest; if (cmp > 0) div -= 1.0 * cmp; }
+        const p = -div / s * omega;
+        U[c] -= sx0 * p; U[c + 1] += sx1 * p;
+        V[c] -= sy0 * p; V[c + nx] += sy1 * p;
+        Wf[c] -= sz0 * p; Wf[c + nxy] += sz1 * p;
+      }
+    }
+  }
+}
+
+function poke(p, dir, radius, strength) {
+  for (let o = 0; o < np * 3; o += 3) {
+    const dx = P[o] - p[0], dy = P[o + 1] - p[1], dz = P[o + 2] - p[2];
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d > radius) continue;
+    const f = strength * (1 - d / radius);
+    VEL[o] += (dir[0] + dx / (d + 1e-6) * 0.6) * f;
+    VEL[o + 1] += (dir[1] + dy / (d + 1e-6) * 0.6) * f;
+    VEL[o + 2] += (dir[2] + dz / (d + 1e-6) * 0.6) * f;
+  }
+}
+
+onmessage = e => {
+  const m = e.data;
+  if (m.type === 'init') { init(m); postMessage({ type: 'ready', np }); return; }
+  if (m.type === 'poke') { poke(m.p, m.dir, m.radius, m.strength); return; }
+  if (m.type === 'step') {
+    const t0 = performance.now();
+    const sub = m.sub, dt = m.dt / sub;
+    for (let s = 0; s < sub; s++) {
+      integrate(dt, m.g);
+      pushApart(2);
+      collide();
+      transfer(true, 0);
+      density();
+      solve(m.iters);
+      transfer(false, 0.92);
+    }
+    const out = new Float32Array(P);
+    postMessage({ type: 'pos', pos: out, ms: performance.now() - t0 }, [out.buffer]);
+  }
+};
+</script>
 
 <script>
 (() => {
 'use strict';
 const $ = id => document.getElementById(id);
-const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const len = a => Math.hypot(a[0], a[1], a[2]);
 const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-// =====================================================================
-//  The phone is a closed box (device coordinates):
-//    x: right, y: top of the phone, z: out of the screen toward the viewer
-//    x ∈ [-W/2, W/2], y ∈ [-H/2, H/2], z ∈ [-D, 0]   (z = 0 is the screen glass)
-//  Units: the screen height H = 1.
-// =====================================================================
+function fail(msg) {
+  $('overlay').innerHTML = `<h1>😢</h1><p>${msg}</p><p><a href="classic.html">가벼운 예전 버전으로 열기</a></p>`;
+  $('overlay').style.display = 'flex';
+}
+
+// ---------------- box geometry (device coords; screen height H = 1) ----------------
 const H = 1;
-let W = 0.46, D = 0.6, EYE = 1.35;
-let fillFrac = 0.4;
+let W = 0.46, D = 0.28, EYE = 1.35;
+const SCALE = 0.2;                    // metres per unit: the screen behaves like a 20 cm tall tank
 
-// Water surface = plane dot(n, p) = c  (+ small ripples along n).
-// n follows the effective "up" with a damped spring (the fundamental slosh mode).
-let n = [0, 1, 0], nVel = [0, 0, 0], c = 0;
-let samples = new Float32Array(0), proj = new Float32Array(0);
-
-function initSamples() {
-  const k = 22, m = k * k * k;
-  samples = new Float32Array(m * 3); proj = new Float32Array(m);
-  let o = 0;
-  for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) for (let l = 0; l < k; l++) {
-    samples[o++] = ((i + Math.random()) / k - 0.5) * W;
-    samples[o++] = ((j + Math.random()) / k - 0.5) * H;
-    samples[o++] = -((l + Math.random()) / k) * D;
-  }
-}
-// plane offset so that the water volume stays constant (quantile of projections)
-function solvePlane() {
-  const m = proj.length;
-  for (let i = 0, o = 0; i < m; i++, o += 3) proj[i] = n[0] * samples[o] + n[1] * samples[o + 1] + n[2] * samples[o + 2];
-  proj.sort();
-  const q = fillFrac * (m - 1), i = Math.floor(q), t = q - i;
-  c = proj[i] + (proj[Math.min(m - 1, i + 1)] - proj[i]) * t;
-}
-
-// ---- ripples: 2D wave equation in the surface plane's tangent coordinates
-const M = 128;
-let R = 0.7;                         // half-size of the ripple domain
-let rh = new Float32Array(M * M), rv = new Float32Array(M * M);
-let t1 = [1, 0, 0], t2 = [0, 0, -1];
-function updateTangents() {
-  let a = [1, 0, 0];
-  if (Math.abs(dot(a, n)) > 0.9) a = [0, 1, 0];
-  const p = norm([a[0] - dot(a, n) * n[0], a[1] - dot(a, n) * n[1], a[2] - dot(a, n) * n[2]]);
-  // blend toward the new basis slowly so ripples don't swim
-  t1 = norm([t1[0] * 0.9 + p[0] * 0.1, t1[1] * 0.9 + p[1] * 0.1, t1[2] * 0.9 + p[2] * 0.1]);
-  t1 = norm([t1[0] - dot(t1, n) * n[0], t1[1] - dot(t1, n) * n[1], t1[2] - dot(t1, n) * n[2]]);
-  t2 = cross(n, t1);
-}
-function rippleStep(dt) {
-  const e = 2 * R / M, cw = 0.55, k = cw * cw * dt / (e * e), damp = Math.exp(-dt * 1.4);
-  for (let j = 1; j < M - 1; j++) for (let i = 1; i < M - 1; i++) {
-    const p = j * M + i;
-    rv[p] = (rv[p] + k * (rh[p - 1] + rh[p + 1] + rh[p - M] + rh[p + M] - 4 * rh[p])) * damp;
-  }
-  for (let p = 0; p < M * M; p++) rh[p] += rv[p] * dt;
-}
-function rippleDrop(u, v, radius, strength) {
-  const gx = (u / (2 * R) + 0.5) * M, gy = (v / (2 * R) + 0.5) * M, r = radius / (2 * R) * M;
-  const rr = Math.ceil(r * 2.5);
-  for (let j = Math.max(1, (gy | 0) - rr); j < Math.min(M - 1, (gy | 0) + rr); j++)
-    for (let i = Math.max(1, (gx | 0) - rr); i < Math.min(M - 1, (gx | 0) + rr); i++) {
-      const d2 = ((i - gx) ** 2 + (j - gy) ** 2) / (r * r);
-      rh[j * M + i] -= strength * Math.exp(-d2);
-    }
-}
-
-// ---- spray: droplets thrown out where the water climbs a wall fast
-const MAXD = 600, SCALE = 0.15;            // SCALE: metres per unit (screen height ≈ 15 cm)
-const dP = new Float32Array(MAXD * 3), dV = new Float32Array(MAXD * 3), dR = new Float32Array(MAXD);
-const dLife = new Float32Array(MAXD), dState = new Uint8Array(MAXD), dWall = new Int8Array(MAXD);
-const dGPU = new Float32Array(MAXD * 5);
-let dCursor = 0, prevN = [0, 1, 0], prevC = 0, haveprev = false;
-const WALLN = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]];
-
-function spawnDroplet(p, v, r) {
-  for (let k = 0; k < MAXD; k++) {
-    const i = (dCursor + k) % MAXD;
-    if (dState[i] === 0) {
-      dState[i] = 1; dR[i] = r; dLife[i] = 0;
-      dP[i * 3] = p[0]; dP[i * 3 + 1] = p[1]; dP[i * 3 + 2] = p[2];
-      dV[i * 3] = v[0]; dV[i * 3 + 1] = v[1]; dV[i * 3 + 2] = v[2];
-      dCursor = i + 1; return;
-    }
-  }
-}
-const planeF = p => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - c;
-const rnd = (a, b) => a + Math.random() * (b - a);
-
-function sprayStep(dt, up) {
-  if (dt <= 0) return;
-  // --- emit: sample points on the water surface, find where it is rising fast
-  if (haveprev) {
-    const nd = [(n[0] - prevN[0]) / dt, (n[1] - prevN[1]) / dt, (n[2] - prevN[2]) / dt], cd = (c - prevC) / dt;
-    const TH = 0.75;                                     // ≈ 11 cm/s rise speed
-    for (let k = 0; k < 28; k++) {
-      const q = [rnd(-W / 2, W / 2), rnd(-H / 2, H / 2), rnd(-D, 0)];
-      const f0 = planeF(q);
-      const p = [q[0] - f0 * n[0], q[1] - f0 * n[1], q[2] - f0 * n[2]];
-      if (Math.abs(p[0]) > W / 2 || Math.abs(p[1]) > H / 2 || p[2] > 0 || p[2] < -D) continue;
-      const wallDist = Math.min(W / 2 - Math.abs(p[0]), H / 2 - Math.abs(p[1]), -p[2], D + p[2]);
-      if (wallDist > 0.06 && Math.random() > 0.15) continue;   // spray mostly comes off the walls
-      const rise = -(nd[0] * p[0] + nd[1] * p[1] + nd[2] * p[2] - cd);
-      if (rise <= TH) continue;
-      let count = (rise - TH) * 2.2;
-      while (count > 0) {
-        if (Math.random() < count) {
-          const sp = rise * rnd(0.9, 1.7), side = rise * 0.45;
-          const v = [n[0] * sp + rnd(-side, side), n[1] * sp + rnd(-side, side), n[2] * sp + rnd(-side, side)];
-          const pp = [p[0] + n[0] * 0.004, p[1] + n[1] * 0.004, p[2] + n[2] * 0.004];
-          spawnDroplet(pp, v, rnd(0.0035, 0.011));
-        }
-        count -= 1;
-      }
-    }
-  }
-  prevN = n.slice(); prevC = c; haveprev = true;
-
-  // --- move
-  const a = [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];   // gravity + car's inertia, in units/s²
-  const drag = Math.exp(-dt * 0.6);
-  for (let i = 0; i < MAXD; i++) {
-    if (dState[i] === 0) continue;
-    const o = i * 3;
-    dLife[i] += dt;
-    if (dState[i] === 1) {
-      dV[o] = (dV[o] + a[0] * dt) * drag; dV[o + 1] = (dV[o + 1] + a[1] * dt) * drag; dV[o + 2] = (dV[o + 2] + a[2] * dt) * drag;
-      dP[o] += dV[o] * dt; dP[o + 1] += dV[o + 1] * dt; dP[o + 2] += dV[o + 2] * dt;
-      const p = [dP[o], dP[o + 1], dP[o + 2]];
-      if (planeF(p) < 0 && dLife[i] > 0.03) {             // back into the water: a little ripple
-        rippleDrop(dot(p, t1), dot(p, t2), 0.012, Math.min(0.006, dR[i] * 0.5));
-        dState[i] = 0; continue;
-      }
-      // hit a wall or the screen glass -> sticks and starts to run down
-      let w = -1;
-      if (p[0] > W / 2) { p[0] = W / 2; w = 0; } else if (p[0] < -W / 2) { p[0] = -W / 2; w = 1; }
-      if (p[1] > H / 2) { p[1] = H / 2; w = 2; } else if (p[1] < -H / 2) { p[1] = -H / 2; w = 3; }
-      if (p[2] < -D) { p[2] = -D; w = 4; } else if (p[2] > -0.001) { p[2] = -0.001; w = 5; }
-      if (w >= 0) {
-        dP[o] = p[0]; dP[o + 1] = p[1]; dP[o + 2] = p[2];
-        dState[i] = 2; dWall[i] = w; dLife[i] = 0;
-        dR[i] *= 1.25;                                   // flattens out on the glass
-      }
-    } else {                                             // stuck: creep along the wall under gravity
-      const wn = WALLN[dWall[i]], an = dot(a, wn);
-      const crawl = dR[i] * 0.55;                        // bigger drops run faster
-      dP[o] += (a[0] - an * wn[0]) * crawl * dt;
-      dP[o + 1] += (a[1] - an * wn[1]) * crawl * dt;
-      dP[o + 2] += (a[2] - an * wn[2]) * crawl * dt;
-      dP[o] = Math.max(-W / 2, Math.min(W / 2, dP[o]));
-      dP[o + 1] = Math.max(-H / 2, Math.min(H / 2, dP[o + 1]));
-      dP[o + 2] = Math.max(-D, Math.min(-0.001, dP[o + 2]));
-      if (planeF([dP[o], dP[o + 1], dP[o + 2]]) < 0 || dLife[i] > 5 + (i % 7)) dState[i] = 0;
-    }
-  }
-}
-function packDroplets() {
-  let m = 0;
-  for (let i = 0; i < MAXD; i++) {
-    if (dState[i] === 0) continue;
-    const o = m * 5, life = dLife[i];
-    dGPU[o] = dP[i * 3]; dGPU[o + 1] = dP[i * 3 + 1]; dGPU[o + 2] = dP[i * 3 + 2]; dGPU[o + 3] = dR[i];
-    const fade = dState[i] === 2 ? Math.min(1, (5 + (i % 7) - life) / 1.2) : 1;
-    dGPU[o + 4] = dState[i] === 2 ? -fade : fade;
-    m++;
-  }
-  return m;
-}
-
-// =====================================================================
-//  WebGL2 ray tracer (one full-screen pass)
-// =====================================================================
+// ---------------- WebGL2 setup ----------------
 const canvas = $('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
-if (!gl) {
-  $('overlay').innerHTML = '<h1>😢</h1><p>이 브라우저는 WebGL2를 지원하지 않아요. 최신 Safari나 Chrome에서 열어 주세요.</p>';
-  return;
+if (!gl) { fail('이 브라우저는 WebGL2를 지원하지 않아요.'); return; }
+const hasF32 = !!gl.getExtension('EXT_color_buffer_float');
+if (!hasF32 && !gl.getExtension('EXT_color_buffer_half_float')) {
+  fail('이 기기의 브라우저는 실시간 유체 그리기에 필요한 기능(부동소수점 렌더 타깃)을 지원하지 않아요.'); return;
 }
-
-const VS = `#version 300 es
-void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
-
-const FS = `#version 300 es
-precision highp float;
-uniform vec2 uRes;
-uniform vec3 uBox;          // W, H, D
-uniform float uEye;
-uniform vec3 uN, uT1, uT2, uLight;
-uniform float uC, uR, uAmp;
-uniform sampler2D uRip;
-out vec4 o;
-
-const vec3 ABSORB = vec3(1.7, 0.45, 0.26);
-const vec3 SCATTER = vec3(0.04, 0.20, 0.25);
-const float IOR = 1.333;
-
-float rip(vec3 p) {
-  vec2 q = vec2(dot(p, uT1), dot(p, uT2)) / (2.0 * uR) + 0.5;
-  return texture(uRip, q).r * uAmp;
-}
-float F(vec3 p) { return dot(uN, p) - uC - rip(p); }          // < 0 : inside water
-vec3 surfNormal(vec3 p) {
-  float e = 2.0 * uR / 128.0;
-  float du = (rip(p + uT1 * e) - rip(p - uT1 * e)) / (2.0 * e);
-  float dv = (rip(p + uT2 * e) - rip(p - uT2 * e)) / (2.0 * e);
-  return normalize(uN - du * uT1 - dv * uT2);
-}
-
-// distance to the box's inner walls; face: 0/1 = ±x, 2/3 = ±y, 4 = back, 5 = front glass
-float wallT(vec3 ro, vec3 rd, out int face) {
-  float t = 1e9; face = 4;
-  vec3 hi = vec3(uBox.x * 0.5, uBox.y * 0.5, 0.0), lo = vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z);
-  if (rd.x > 1e-6) { float k = (hi.x - ro.x) / rd.x; if (k < t) { t = k; face = 0; } }
-  if (rd.x < -1e-6) { float k = (lo.x - ro.x) / rd.x; if (k < t) { t = k; face = 1; } }
-  if (rd.y > 1e-6) { float k = (hi.y - ro.y) / rd.y; if (k < t) { t = k; face = 2; } }
-  if (rd.y < -1e-6) { float k = (lo.y - ro.y) / rd.y; if (k < t) { t = k; face = 3; } }
-  if (rd.z < -1e-6) { float k = (lo.z - ro.z) / rd.z; if (k < t) { t = k; face = 4; } }
-  if (rd.z > 1e-6) { float k = (hi.z - ro.z) / rd.z; if (k < t) { t = k; face = 5; } }
-  return max(t, 0.0);
-}
-float surfT(vec3 ro, vec3 rd, float tmax) {
-  float den = dot(uN, rd);
-  if (abs(den) < 1e-4) return -1.0;
-  float t = (uC - dot(uN, ro)) / den;
-  for (int i = 0; i < 3; i++) t -= F(ro + rd * t) / den;
-  return (t > 1e-4 && t < tmax) ? t : -1.0;
-}
-
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-vec3 tile(vec2 q) {
-  vec2 g = q / 0.085, f = fract(g), id = floor(g);
-  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-  float grout = smoothstep(0.025, 0.06, e);
-  vec3 base = vec3(0.90, 0.94, 0.95) * (0.95 + 0.06 * hash(id));
-  base *= 1.0 - 0.05 * smoothstep(0.06, 0.5, e);
-  return mix(vec3(0.60, 0.67, 0.70), base, grout);
-}
-float caustic(vec3 p) {
-  float s = -F(p);
-  if (s <= 0.0) return 1.0;
-  float cl = max(dot(uN, uLight), 0.2);
-  vec3 q = p + uLight * (s / cl);
-  float e = 2.0 * uR / 128.0 * 1.3;
-  float lap = rip(q + uT1 * e) + rip(q - uT1 * e) + rip(q + uT2 * e) + rip(q - uT2 * e) - 4.0 * rip(q);
-  return clamp(1.0 - lap / (e * e) * s * 0.55, 0.55, 1.9);
-}
-vec3 faceNormal(int f) {
-  if (f == 0) return vec3(-1, 0, 0); if (f == 1) return vec3(1, 0, 0);
-  if (f == 2) return vec3(0, -1, 0); if (f == 3) return vec3(0, 1, 0);
-  if (f == 4) return vec3(0, 0, 1); return vec3(0, 0, -1);
-}
-vec3 shadeWall(vec3 p, int f) {
-  if (f == 5) return vec3(0.10, 0.12, 0.13);                    // looking back out through the screen
-  vec2 q = f <= 1 ? p.zy : (f <= 3 ? p.xz : p.xy);
-  vec3 col = tile(q);
-  // ambient occlusion along the box edges
-  vec3 dd = vec3(uBox.x * 0.5 - abs(p.x), uBox.y * 0.5 - abs(p.y), min(-p.z, uBox.z + p.z));
-  float a = dd.x, b = dd.y, cc = dd.z;
-  float second = max(min(a, b), min(max(a, b), cc));
-  col *= 0.6 + 0.4 * smoothstep(0.0, 0.12, second);
-  // light from the real-world ceiling
-  col *= 0.62 + 0.45 * max(dot(faceNormal(f), uLight), 0.0);
-  float fw = F(p);
-  if (fw < 0.0) col *= 0.7 + 0.3 * caustic(p) + 0.0;
-  else col *= 1.0 - 0.15 * exp(-fw / 0.01);                    // wet band above the water line
-  return col;
-}
-vec3 absorb(vec3 col, float L) { vec3 tr = exp(-ABSORB * L); return col * tr + SCATTER * (1.0 - tr); }
-
-// secondary ray: no more refraction, but accounts for the water it passes through
-vec3 secondary(vec3 ro, vec3 rd, bool inW) {
-  int f; float tw = wallT(ro, rd, f);
-  float ts = surfT(ro, rd, tw);
-  float wl = inW ? (ts > 0.0 ? ts : tw) : (ts > 0.0 ? tw - ts : 0.0);
-  return absorb(shadeWall(ro + rd * tw, f), wl);
-}
-float spec(vec3 r) { float s = max(dot(r, uLight), 0.0); return pow(s, 600.0) * 3.0 + pow(s, 60.0) * 0.18; }
-
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  vec3 S = vec3((uv.x - 0.5) * uBox.x, (uv.y - 0.5) * uBox.y, 0.0);
-  vec3 E = vec3(0.0, 0.0, uEye);
-  vec3 d = normalize(S - E);
-  bool inW = F(S) < 0.0;
-  int f; float tw = wallT(S, d, f);
-  float ts = surfT(S, d, tw);
-  vec3 col;
-  if (ts < 0.0) {
-    col = shadeWall(S + d * tw, f);
-    if (inW) col = absorb(col, tw);
-  } else {
-    vec3 p = S + d * ts;
-    vec3 N = surfNormal(p);
-    if (!inW) {                                             // air -> water
-      float ci = max(dot(-d, N), 0.0);
-      float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
-      vec3 rr = reflect(d, N), tt = refract(d, N, 1.0 / IOR);
-      col = mix(secondary(p + tt * 1e-3, tt, true), secondary(p + rr * 1e-3, rr, false), fr);
-      col += vec3(1.0, 0.98, 0.94) * spec(rr);
-    } else {                                                // water -> air (seen from below)
-      vec3 N2 = -N;
-      vec3 tt = refract(d, N2, IOR), rr = reflect(d, N2);
-      if (dot(tt, tt) < 1e-6) col = secondary(p + rr * 1e-3, rr, true);   // total internal reflection
-      else {
-        float ci = max(dot(-d, N2), 0.0);
-        float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
-        col = mix(secondary(p + tt * 1e-3, tt, false), secondary(p + rr * 1e-3, rr, true), fr);
-      }
-      col = absorb(col, ts);
-    }
-  }
-  // the water line where it touches the screen glass
-  float fs = F(S);
-  col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.0025) * 0.35;
-  col *= 1.0 - 0.10 * exp(-max(fs, 0.0) / 0.006) * step(0.0, fs);
-  // faint reflection on the screen glass itself
-  col += vec3(1.0) * 0.035 * smoothstep(0.2, 1.0, uv.y + (1.0 - uv.x) * 0.3);
-  o = vec4(pow(col, vec3(1.0 / 1.08)), 1.0);
-}`;
 
 function compile(type, src) {
   const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
   return sh;
 }
-const prog = gl.createProgram();
-gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
-gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
-gl.linkProgram(prog);
-if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-const U = {};
-for (let i = 0, k = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < k; i++) {
-  const nm = gl.getActiveUniform(prog, i).name; U[nm] = gl.getUniformLocation(prog, nm);
+function program(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {};
+  for (let i = 0, k = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < k; i++) {
+    const nm = gl.getActiveUniform(p, i).name; U[nm] = gl.getUniformLocation(p, nm);
+  }
+  return { p, U };
 }
-const DROP_VS = `#version 300 es
-in vec4 aP; in float aA;
-uniform vec3 uBox; uniform float uEye, uHpx;
-out float vA; out float vStuck;
+
+const QUAD_VS = `#version 300 es
+out vec2 vUV;
+void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUV = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+// --- 1. the empty box (tiled inner walls), ray-traced
+const BG_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform vec3 uBox, uLight; uniform float uEye;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 tile(vec2 q) {
+  vec2 g = q / 0.085, f = fract(g), id = floor(g);
+  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  vec3 base = vec3(0.90, 0.94, 0.95) * (0.95 + 0.06 * hash(id)) * (1.0 - 0.05 * smoothstep(0.06, 0.5, e));
+  return mix(vec3(0.60, 0.67, 0.70), base, smoothstep(0.025, 0.06, e));
+}
 void main() {
-  float s = uEye / (uEye - aP.z);
-  gl_Position = vec4(aP.x * s / (uBox.x * 0.5), aP.y * s / (uBox.y * 0.5), 0.0, 1.0);
-  gl_PointSize = max(1.5, 2.0 * aP.w * s / uBox.y * uHpx);
-  vA = abs(aA); vStuck = aA < 0.0 ? 1.0 : 0.0;
+  vec3 S = vec3((vUV.x - 0.5) * uBox.x, (vUV.y - 0.5) * uBox.y, 0.0);
+  vec3 d = normalize(S - vec3(0.0, 0.0, uEye));
+  vec3 hi = vec3(uBox.x * 0.5, uBox.y * 0.5, 0.0), lo = vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z);
+  float t = 1e9; int f = 4;
+  if (d.x > 1e-6) { float k = (hi.x - S.x) / d.x; if (k < t) { t = k; f = 0; } }
+  if (d.x < -1e-6) { float k = (lo.x - S.x) / d.x; if (k < t) { t = k; f = 1; } }
+  if (d.y > 1e-6) { float k = (hi.y - S.y) / d.y; if (k < t) { t = k; f = 2; } }
+  if (d.y < -1e-6) { float k = (lo.y - S.y) / d.y; if (k < t) { t = k; f = 3; } }
+  { float k = (lo.z - S.z) / d.z; if (k < t) { t = k; f = 4; } }
+  vec3 p = S + d * t;
+  vec2 q = f <= 1 ? p.zy : (f <= 3 ? p.xz : p.xy);
+  vec3 nrm = f == 0 ? vec3(-1, 0, 0) : f == 1 ? vec3(1, 0, 0) : f == 2 ? vec3(0, -1, 0) : f == 3 ? vec3(0, 1, 0) : vec3(0, 0, 1);
+  vec3 col = tile(q);
+  float a = uBox.x * 0.5 - abs(p.x), b = uBox.y * 0.5 - abs(p.y), c = min(-p.z, uBox.z + p.z);
+  col *= 0.6 + 0.4 * smoothstep(0.0, 0.12, max(min(a, b), min(max(a, b), c)));
+  col *= 0.62 + 0.45 * max(dot(nrm, uLight), 0.0);
+  o = vec4(col, 1.0);
 }`;
-const DROP_FS = `#version 300 es
-precision mediump float;
-in float vA; in float vStuck;
-out vec4 o;
+
+// --- 2. particles as spheres -> linear depth / thickness
+const PART_VS = `#version 300 es
+in vec3 aPos;
+uniform mat4 uP; uniform float uEye, uRad, uFocalPx;
+out vec3 vView;
+void main() {
+  vec3 v = aPos - vec3(0.0, 0.0, uEye);
+  vView = v;
+  gl_Position = uP * vec4(v, 1.0);
+  gl_PointSize = max(1.0, 2.0 * uRad * uFocalPx / -v.z);
+}`;
+const DEPTH_FS = `#version 300 es
+precision highp float;
+in vec3 vView; out vec4 o;
+uniform mat4 uP; uniform float uRad;
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0; q.y = -q.y;
-  float d = length(q);
-  if (d > 1.0) discard;
-  float rim = smoothstep(0.55, 1.0, d);
-  float hl = exp(-dot(q - vec2(-0.32, 0.38), q - vec2(-0.32, 0.38)) * 22.0);
-  float glow = exp(-dot(q - vec2(0.18, -0.42), q - vec2(0.18, -0.42)) * 6.0);   // light focused by the drop
-  vec3 col = vec3(0.62, 0.80, 0.86) * (0.35 + 0.65 * glow);
-  col *= 1.0 - 0.55 * rim;
-  col += vec3(1.0) * hl * (vStuck > 0.5 ? 0.8 : 1.0);
-  float a = (0.42 + 0.5 * rim + hl) * smoothstep(1.0, 0.85, d) * vA;
-  a = clamp(a, 0.0, 1.0) * (vStuck > 0.5 ? 0.8 : 1.0);
-  o = vec4(col * a, a);
+  float r2 = dot(q, q);
+  if (r2 > 1.0) discard;
+  vec3 p = vView + vec3(q * uRad, sqrt(1.0 - r2) * uRad);
+  vec4 clip = uP * vec4(p, 1.0);
+  gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
+  o = vec4(-p.z, 0.0, 0.0, 1.0);
 }`;
-const dropProg = gl.createProgram();
-gl.attachShader(dropProg, compile(gl.VERTEX_SHADER, DROP_VS));
-gl.attachShader(dropProg, compile(gl.FRAGMENT_SHADER, DROP_FS));
-gl.linkProgram(dropProg);
-if (!gl.getProgramParameter(dropProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(dropProg));
-const DU = {
-  uBox: gl.getUniformLocation(dropProg, 'uBox'), uEye: gl.getUniformLocation(dropProg, 'uEye'),
-  uHpx: gl.getUniformLocation(dropProg, 'uHpx') };
-const dropVAO = gl.createVertexArray(), dropBuf = gl.createBuffer();
-gl.bindVertexArray(dropVAO);
-gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
-gl.bufferData(gl.ARRAY_BUFFER, dGPU.byteLength, gl.DYNAMIC_DRAW);
-{
-  const lp = gl.getAttribLocation(dropProg, 'aP'), la = gl.getAttribLocation(dropProg, 'aA');
-  gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 4, gl.FLOAT, false, 20, 0);
-  gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 1, gl.FLOAT, false, 20, 16);
-}
-gl.bindVertexArray(null);
-const vao = gl.createVertexArray();
-const ripTex = gl.createTexture();
-gl.bindTexture(gl.TEXTURE_2D, ripTex);
-gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, M, M, 0, gl.RED, gl.FLOAT, rh);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+const THICK_FS = `#version 300 es
+precision highp float;
+in vec3 vView; out vec4 o;
+uniform float uRad;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot(q, q);
+  if (r2 > 1.0) discard;
+  o = vec4(sqrt(1.0 - r2) * uRad * 0.75, 0.0, 0.0, 1.0);
+}`;
 
-// =====================================================================
-//  Sensors: accelerationIncludingGravity ("up" + reaction to the car's motion)
-//  is exactly what the water feels. Tilt stays 1:1, car motion is amplified.
-// =====================================================================
+// --- 3. bilateral smoothing of the depth (turns spheres into one surface)
+const BLUR_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform sampler2D uSrc; uniform vec2 uStep; uniform float uRange;
+void main() {
+  float d0 = texture(uSrc, vUV).r;
+  if (d0 <= 0.0) { o = vec4(0.0); return; }
+  float sum = 0.0, ws = 0.0;
+  for (int i = -9; i <= 9; i++) {
+    float d = texture(uSrc, vUV + uStep * float(i)).r;
+    if (d <= 0.0) continue;
+    float w = exp(-float(i * i) / 32.0) * exp(-(d - d0) * (d - d0) / (2.0 * uRange * uRange));
+    sum += d * w; ws += w;
+  }
+  o = vec4(sum / ws, 0.0, 0.0, 1.0);
+}`;
+
+// --- 4. composite: refraction, absorption, fresnel reflection, specular
+const COMP_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform sampler2D uBg, uDepth, uThick;
+uniform vec2 uTexel;
+uniform vec3 uBox, uLight; uniform float uEye;
+const vec3 ABSORB = vec3(2.6, 0.65, 0.38);
+const vec3 SCATTER = vec3(0.05, 0.22, 0.28);
+vec3 viewPos(vec2 uv, float d) {
+  vec2 ndc = uv * 2.0 - 1.0;
+  return vec3(ndc.x * uBox.x * 0.5 / uEye * d, ndc.y * uBox.y * 0.5 / uEye * d, -d);
+}
+vec3 env(vec3 r) {             // what a reflection inside a white box roughly sees
+  float l = max(dot(r, uLight), 0.0);
+  return vec3(0.70, 0.78, 0.82) * (0.55 + 0.45 * l) + vec3(1.0, 0.98, 0.95) * pow(l, 400.0) * 2.5 + vec3(1.0) * pow(l, 40.0) * 0.12;
+}
+void main() {
+  vec3 bg = texture(uBg, vUV).rgb;
+  float d = texture(uDepth, vUV).r;
+  float th = texture(uThick, vUV).r;
+  vec3 col = bg;
+  if (d > 0.0) {
+    vec3 p = viewPos(vUV, d);
+    float dr = texture(uDepth, vUV + vec2(uTexel.x, 0.0)).r, dl = texture(uDepth, vUV - vec2(uTexel.x, 0.0)).r;
+    float du = texture(uDepth, vUV + vec2(0.0, uTexel.y)).r, dd = texture(uDepth, vUV - vec2(0.0, uTexel.y)).r;
+    vec3 ddx = (dr > 0.0 && (abs(dr - d) < abs(dl - d) || dl <= 0.0)) ? viewPos(vUV + vec2(uTexel.x, 0.0), dr) - p : p - viewPos(vUV - vec2(uTexel.x, 0.0), dl > 0.0 ? dl : d);
+    vec3 ddy = (du > 0.0 && (abs(du - d) < abs(dd - d) || dd <= 0.0)) ? viewPos(vUV + vec2(0.0, uTexel.y), du) - p : p - viewPos(vUV - vec2(0.0, uTexel.y), dd > 0.0 ? dd : d);
+    vec3 N = normalize(cross(ddx, ddy));
+    if (N.z < 0.0) N = -N;
+    vec3 V = normalize(p);
+    float ci = max(dot(-V, N), 0.0);
+    float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
+    float t = min(th, 0.6);
+    vec2 ruv = clamp(vUV + N.xy * (0.02 + 0.10 * t), 0.0, 1.0);
+    vec3 tr = exp(-ABSORB * t);
+    vec3 water = texture(uBg, ruv).rgb * tr + SCATTER * (1.0 - tr);
+    vec3 R = reflect(V, N);
+    col = mix(water, env(R), fr);
+    col += vec3(1.0, 0.98, 0.94) * pow(max(dot(R, uLight), 0.0), 700.0) * 2.5;
+    col = mix(bg, col, smoothstep(0.0, 0.012, th));
+  }
+  col += vec3(1.0) * 0.03 * smoothstep(0.2, 1.0, vUV.y + (1.0 - vUV.x) * 0.3);   // screen glass sheen
+  o = vec4(pow(col, vec3(1.0 / 1.08)), 1.0);
+}`;
+
+let progs;
+try {
+  progs = {
+    bg: program(QUAD_VS, BG_FS), depth: program(PART_VS, DEPTH_FS), thick: program(PART_VS, THICK_FS),
+    blur: program(QUAD_VS, BLUR_FS), comp: program(QUAD_VS, COMP_FS),
+  };
+} catch (err) { fail('그래픽 초기화에 실패했어요: ' + err.message); return; }
+const quadVAO = gl.createVertexArray();
+
+// particle buffer (both particle programs bind aPos to location 0)
+for (const pr of [progs.depth, progs.thick]) { gl.bindAttribLocation(pr.p, 0, 'aPos'); gl.linkProgram(pr.p); }
+for (const pr of [progs.depth, progs.thick]) {
+  for (let i = 0, k = gl.getProgramParameter(pr.p, gl.ACTIVE_UNIFORMS); i < k; i++) {
+    const nm = gl.getActiveUniform(pr.p, i).name; pr.U[nm] = gl.getUniformLocation(pr.p, nm);
+  }
+}
+const partVAO = gl.createVertexArray(), partBuf = gl.createBuffer();
+gl.bindVertexArray(partVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, partBuf);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+// render targets
+function target(w, h, internal, format, type, filter, withDepth) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  if (withDepth) {
+    const rb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
+  }
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { tex, fb, w, h, ok };
+}
+let T = null;
+const DFMT = hasF32 ? gl.R32F : gl.R16F, DTYPE = hasF32 ? gl.FLOAT : gl.HALF_FLOAT;   // depth needs precision for smooth normals
+function makeTargets() {
+  const cw = canvas.width, ch = canvas.height, fw = Math.max(2, cw >> 1), fh = Math.max(2, ch >> 1);
+  T = {
+    bg: target(cw, ch, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR, false),
+    depth: target(fw, fh, DFMT, gl.RED, DTYPE, gl.NEAREST, true),
+    blurA: target(fw, fh, DFMT, gl.RED, DTYPE, gl.NEAREST, false),
+    blurB: target(fw, fh, DFMT, gl.RED, DTYPE, gl.NEAREST, false),
+    thick: target(fw, fh, gl.R16F, gl.RED, gl.HALF_FLOAT, gl.LINEAR, false),
+    thickB: target(fw, fh, gl.R16F, gl.RED, gl.HALF_FLOAT, gl.LINEAR, false),
+    fw, fh,
+  };
+  if (!T.depth.ok || !T.thick.ok) fail('이 기기에서 유체 렌더 타깃을 만들 수 없어요.');
+}
+
+// ---------------- sensors ----------------
 const f = [0, 9.81, 0], fSlow = [0, 9.81, 0];
-let fInit = false, sensorAlive = false, lastT = 0, vibration = 0;
+let fInit = false, sensorAlive = false, lastT = 0;
 function onMotion(e) {
   const ig = e.accelerationIncludingGravity;
   if (!ig || ig.x == null) return;
@@ -471,17 +542,43 @@ function onMotion(e) {
   lastT = now;
   const raw = [ig.x, ig.y, ig.z];
   if (!fInit) { for (let k = 0; k < 3; k++) f[k] = fSlow[k] = raw[k]; fInit = true; }
-  const a1 = 1 - Math.exp(-dt / 0.05), a2 = 1 - Math.exp(-dt / 1.0);
-  let jit = 0;
-  for (let k = 0; k < 3; k++) { jit += (raw[k] - f[k]) ** 2; f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
-  vibration += (Math.sqrt(jit) - vibration) * (1 - Math.exp(-dt / 0.3));
+  const a1 = 1 - Math.exp(-dt / 0.04), a2 = 1 - Math.exp(-dt / 1.0);
+  for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
+}
+let demo = { roll: 0, pitch: 0.75 }, running = false, tAll = 0;
+function upNow() {
+  if (sensorAlive) {
+    const s = +$('sens').value;
+    return [fSlow[0] + s * (f[0] - fSlow[0]), fSlow[1] + s * (f[1] - fSlow[1]), fSlow[2] + s * (f[2] - fSlow[2])];
+  }
+  const r = demo.roll, p = demo.pitch, g = 9.81;
+  return [-Math.sin(r) * Math.cos(p) * g, Math.cos(r) * Math.cos(p) * g, Math.sin(p) * g];
 }
 
-// =====================================================================
-//  Input: tap = drop; drag (no sensor) = tilt the virtual phone
-// =====================================================================
-let demo = { roll: 0, pitch: 0.75 };       // pitch: how far the phone leans back
+// ---------------- fluid worker ----------------
+let worker = null, workerBusy = false, np = 0, simMs = 0, cellH = 1 / 30;
+let latest = null;
+function startWorker() {
+  if (worker) worker.terminate();
+  const blob = new Blob([$('flip-worker').textContent], { type: 'text/javascript' });
+  worker = new Worker(URL.createObjectURL(blob));
+  workerBusy = true;
+  latest = null;
+  worker.onmessage = e => {
+    const m = e.data;
+    if (m.type === 'ready') { np = m.np; workerBusy = false; }
+    else if (m.type === 'pos') { latest = m.pos; simMs = m.ms; workerBusy = false; }
+  };
+  worker.onerror = err => fail('유체 계산을 시작하지 못했어요: ' + err.message);
+  cellH = 1 / +$('quality').value;
+  worker.postMessage({ type: 'init', W, H, D, h: cellH, fill: +$('fill').value, up: norm(upNow()) });
+}
+
+// ---------------- input ----------------
 let drag = null, moved = false;
+const keys = {};
+addEventListener('keydown', e => keys[e.key] = true);
+addEventListener('keyup', e => keys[e.key] = false);
 canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, r: demo.roll, p: demo.pitch }; moved = false; });
 addEventListener('pointermove', e => {
   if (!drag) return;
@@ -493,45 +590,42 @@ addEventListener('pointermove', e => {
   }
 });
 addEventListener('pointerup', e => {
-  if (drag && !moved) {
+  if (drag && !moved && latest && worker) {
+    // find the first particle along the view ray and poke there
     const S = [(e.clientX / innerWidth - 0.5) * W, (0.5 - e.clientY / innerHeight) * H, 0];
     const d = norm([S[0], S[1], -EYE]);
-    const den = dot(n, d);
-    let p = S;
-    if (Math.abs(den) > 1e-3) { const t = (c - dot(n, S)) / den; if (t > 0) p = [S[0] + d[0] * t, S[1] + d[1] * t, S[2] + d[2] * t]; }
-    rippleDrop(dot(p, t1), dot(p, t2), 0.02, 0.025);
+    let best = null, bestT = 1e9;
+    for (let o = 0; o < latest.length; o += 3) {
+      const rx = latest[o] - S[0], ry = latest[o + 1] - S[1], rz = latest[o + 2] - S[2];
+      const t = rx * d[0] + ry * d[1] + rz * d[2];
+      const qx = rx - d[0] * t, qy = ry - d[1] * t, qz = rz - d[2] * t;
+      if (qx * qx + qy * qy + qz * qz < (cellH * 0.8) ** 2 && t < bestT) { bestT = t; best = [latest[o], latest[o + 1], latest[o + 2]]; }
+    }
+    if (best) worker.postMessage({ type: 'poke', p: best, dir: d, radius: 0.09, strength: 2.2 });
   }
   drag = null;
 });
-const keys = {};
-addEventListener('keydown', e => keys[e.key] = true);
-addEventListener('keyup', e => keys[e.key] = false);
 
-// =====================================================================
-//  UI
-// =====================================================================
-const st = JSON.parse(localStorage.getItem('mw3') || '{}');
-const fillEl = $('fill'), depthEl = $('depth'), sens = $('sens'), damp = $('damp'), vib = $('vib'), showhud = $('showhud');
-if (st.fill) fillEl.value = st.fill;
-if (st.depth) depthEl.value = st.depth;
-if (st.sens) sens.value = st.sens;
-if (st.damp != null) damp.value = st.damp;
-if (st.vib != null) vib.checked = st.vib;
-showhud.checked = !!st.hud;
-function save() {
-  $('sensv').textContent = (+sens.value).toFixed(1);
-  $('hud').style.display = showhud.checked ? 'block' : 'none';
-  fillFrac = +fillEl.value;
-  if (D !== +depthEl.value * W) { D = +depthEl.value * W; initSamples(); }
-  localStorage.setItem('mw3', JSON.stringify({ fill: fillEl.value, depth: depthEl.value, sens: sens.value,
-    damp: damp.value, vib: vib.checked, hud: showhud.checked }));
+// ---------------- UI ----------------
+const st = JSON.parse(localStorage.getItem('mw4') || '{}');
+for (const k of ['fill', 'depth', 'sens', 'quality']) if (st[k] != null) $(k).value = st[k];
+$('showhud').checked = !!st.hud;
+function saveSettings() {
+  localStorage.setItem('mw4', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
+    quality: $('quality').value, hud: $('showhud').checked }));
+  $('sensv').textContent = (+$('sens').value).toFixed(1);
+  $('hud').style.display = $('showhud').checked ? 'block' : 'none';
 }
-[fillEl, depthEl, sens, damp, vib, showhud].forEach(el => el.addEventListener('input', save));
+let rebuildTimer = 0;
+function rebuild() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(resize, 250); }
+$('sens').addEventListener('input', saveSettings);
+$('showhud').addEventListener('input', saveSettings);
+for (const k of ['fill', 'depth', 'quality']) $(k).addEventListener('input', () => { saveSettings(); rebuild(); });
 $('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
 $('calib').onclick = () => { fInit = false; };
-$('reset').onclick = () => { rh.fill(0); rv.fill(0); nVel = [0, 0, 0]; dState.fill(0); };
+$('reset').onclick = () => startWorker();
+saveSettings();
 
-let running = false;
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
 $('start').onclick = async () => {
@@ -546,108 +640,122 @@ $('start').onclick = async () => {
   running = true;
   setTimeout(() => {
     if (!sensorAlive) {
-      const hud = $('hud'); hud.style.display = 'block';
-      hud.textContent = '가속도 센서를 찾지 못했어요.\n드래그해서 휴대폰을 기울여 보고, 톡 쳐서 물방울을 떨어뜨려 보세요.';
+      $('hud').style.display = 'block';
+      $('hud').textContent = '가속도 센서를 찾지 못했어요.\n드래그해서 휴대폰을 기울여 보세요.';
+      setTimeout(saveSettings, 4000);
     }
   }, 1500);
 };
 
+// ---------------- sizing / projection ----------------
+let Pm = new Float32Array(16);
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 1.75);
+  const dpr = Math.min(devicePixelRatio || 1, 1.5);
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   W = innerWidth / innerHeight * H;
-  D = +depthEl.value * W;
+  D = +$('depth').value * W;
   EYE = 1.35 * H;
-  R = 0.5 * Math.hypot(W, H, D) * 1.05;
-  initSamples();
+  const n = 0.05, fa = EYE + D + 2;
+  Pm = new Float32Array([2 * EYE / W, 0, 0, 0, 0, 2 * EYE / H, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]);
+  makeTargets();
+  startWorker();
 }
-addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(resize, 150); });
+addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(resize, 200); });
 resize();
-save();
 
-// =====================================================================
-//  Main loop
-// =====================================================================
-let last = performance.now(), tAll = 0;
+// ---------------- render ----------------
+function fullscreen(prog) { gl.useProgram(prog.p); gl.bindVertexArray(quadVAO); }
+function bindTex(unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
+
+let uploaded = null;
+function draw(up) {
+  const g = len(up) || 1;
+  const L = norm([up[0] / g * 0.9 + 0.25, up[1] / g * 0.9 + 0.2, up[2] / g * 0.9 + 0.35]);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+
+  // background box
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.bg.fb); gl.viewport(0, 0, T.bg.w, T.bg.h);
+  fullscreen(progs.bg);
+  gl.uniform3f(progs.bg.U.uBox, W, H, D); gl.uniform3fv(progs.bg.U.uLight, L); gl.uniform1f(progs.bg.U.uEye, EYE);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const count = latest ? latest.length / 3 : 0;
+  if (latest && uploaded !== latest) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, partBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, latest, gl.DYNAMIC_DRAW);
+    uploaded = latest;
+  }
+  const rad = cellH * 0.62, focalPx = EYE * T.fh / H;
+
+  // depth of the nearest sphere surface
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.depth.fb); gl.viewport(0, 0, T.fw, T.fh);
+  gl.clearColor(0, 0, 0, 0); gl.clearDepth(1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (count) {
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    gl.useProgram(progs.depth.p);
+    gl.uniformMatrix4fv(progs.depth.U.uP, false, Pm);
+    gl.uniform1f(progs.depth.U.uEye, EYE); gl.uniform1f(progs.depth.U.uRad, rad); gl.uniform1f(progs.depth.U.uFocalPx, focalPx);
+    gl.bindVertexArray(partVAO); gl.drawArrays(gl.POINTS, 0, count);
+    gl.disable(gl.DEPTH_TEST);
+  }
+  // thickness (additive)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.thick.fb);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  if (count) {
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(progs.thick.p);
+    gl.uniformMatrix4fv(progs.thick.U.uP, false, Pm);
+    gl.uniform1f(progs.thick.U.uEye, EYE); gl.uniform1f(progs.thick.U.uRad, rad * 1.3); gl.uniform1f(progs.thick.U.uFocalPx, focalPx);
+    gl.bindVertexArray(partVAO); gl.drawArrays(gl.POINTS, 0, count);
+    gl.disable(gl.BLEND);
+  }
+  // smoothing passes
+  const blur = (src, dst, sx, sy, range) => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
+    fullscreen(progs.blur); bindTex(0, src.tex);
+    gl.uniform1i(progs.blur.U.uSrc, 0); gl.uniform2f(progs.blur.U.uStep, sx / T.fw, sy / T.fh); gl.uniform1f(progs.blur.U.uRange, range);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  };
+  const rr = cellH * 1.2;
+  blur(T.depth, T.blurA, 1, 0, rr); blur(T.blurA, T.blurB, 0, 1, rr);
+  blur(T.blurB, T.blurA, 1.6, 0, rr); blur(T.blurA, T.blurB, 0, 1.6, rr);
+  blur(T.thick, T.thickB, 1, 0, 100); blur(T.thickB, T.thick, 0, 1, 100);
+
+  // composite
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  fullscreen(progs.comp);
+  bindTex(0, T.bg.tex); bindTex(1, T.blurB.tex); bindTex(2, T.thick.tex);
+  const U = progs.comp.U;
+  gl.uniform1i(U.uBg, 0); gl.uniform1i(U.uDepth, 1); gl.uniform1i(U.uThick, 2);
+  gl.uniform2f(U.uTexel, 1 / T.fw, 1 / T.fh);
+  gl.uniform3f(U.uBox, W, H, D); gl.uniform3fv(U.uLight, L); gl.uniform1f(U.uEye, EYE);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// ---------------- main loop ----------------
+let last = performance.now(), fps = 60, lastSend = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; tAll += dt;
-
-  // effective "up" the water feels, in device coordinates
-  let up;
-  if (sensorAlive) {
-    const s = +sens.value;
-    up = [fSlow[0] + s * (f[0] - fSlow[0]), fSlow[1] + s * (f[1] - fSlow[1]), fSlow[2] + s * (f[2] - fSlow[2])];
-  } else {
-    if (!running) demo.roll = Math.sin(tAll * 0.9) * 0.35;
+  fps += ((dt > 0 ? 1 / dt : 60) - fps) * 0.05;
+  if (!sensorAlive) {
+    if (!running) demo.roll = Math.sin(tAll * 1.1) * 0.45;
     demo.roll += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * dt * 1.5;
     demo.pitch += ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * dt * 1.5;
-    const r = demo.roll, p = demo.pitch;
-    up = [-Math.sin(r) * Math.cos(p), Math.cos(r) * Math.cos(p), Math.sin(p)];
   }
-  const g = Math.max(1e-3, len(up)), target = norm(up);
-
-  // fundamental slosh: damped spring on the surface normal (ω from the box size and gravity)
-  const L = Math.max(W, D, 0.2), omega = Math.sqrt(9.81 / 0.3 * Math.PI / L * Math.min(1, g / 9.81)) ;
-  const zeta = 0.025 + 0.12 * (1 - +damp.value);
-  const sub = 4, h = dt / sub;
-  for (let i = 0; i < sub; i++) {
-    for (let k = 0; k < 3; k++) {
-      nVel[k] += (omega * omega * (target[k] - n[k]) - 2 * zeta * omega * nVel[k]) * h;
-      n[k] += nVel[k] * h;
-    }
-    n = norm(n);
-    const vd = dot(nVel, n); for (let k = 0; k < 3; k++) nVel[k] -= vd * n[k];
+  const up = upNow();
+  if (!workerBusy && worker) {
+    const simDt = Math.min(1 / 30, (now - lastSend) / 1000);
+    lastSend = now;
+    workerBusy = true;
+    worker.postMessage({ type: 'step', dt: simDt, sub: 2, iters: 30, g: [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE] });
   }
-  solvePlane();
-  updateTangents();
-  sprayStep(dt, up);
-
-  // ripples: road vibration, slosh-induced, and a slow ambient drip before start
-  const slosh = len(nVel);
-  if (vib.checked && sensorAlive && vibration > 0.3 && Math.random() < Math.min(0.7, vibration * 0.3))
-    rippleDrop((Math.random() - 0.5) * 2 * R * 0.6, (Math.random() - 0.5) * 2 * R * 0.6, 0.012, Math.min(0.012, 0.004 * vibration));
-  if (slosh > 0.6 && Math.random() < 0.3)
-    rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.015, 0.002 * Math.min(3, slosh));
-  if (!running && Math.random() < 0.02) rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.02, 0.04);
-  const rsub = Math.max(1, Math.ceil(dt * 0.55 / (2 * R / M) / 0.45));
-  for (let i = 0; i < rsub; i++) rippleStep(dt / rsub);
-
-  draw();
-  if (showhud.checked && sensorAlive)
-    $('hud').textContent = `up  ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}\n진동 ${vibration.toFixed(2)}`;
-}
-
-function draw() {
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  gl.bindTexture(gl.TEXTURE_2D, ripTex);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, M, M, gl.RED, gl.FLOAT, rh);
-  gl.useProgram(prog);
-  gl.uniform2f(U.uRes, canvas.width, canvas.height);
-  gl.uniform3f(U.uBox, W, H, D);
-  gl.uniform1f(U.uEye, EYE);
-  gl.uniform3fv(U.uN, n); gl.uniform3fv(U.uT1, t1); gl.uniform3fv(U.uT2, t2);
-  // light comes from the real ceiling: tilt it a little so highlights aren't dead centre
-  const lt = norm([n[0] * 0.9 + 0.25, n[1] * 0.9 + 0.2, n[2] * 0.9 + 0.35]);
-  gl.uniform3fv(U.uLight, lt);
-  gl.uniform1f(U.uC, c); gl.uniform1f(U.uR, R); gl.uniform1f(U.uAmp, 1.0);
-  gl.uniform1i(U.uRip, 0);
-  gl.bindVertexArray(vao);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-  const m = packDroplets();
-  if (m > 0) {
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(dropProg);
-    gl.uniform3f(DU.uBox, W, H, D); gl.uniform1f(DU.uEye, EYE); gl.uniform1f(DU.uHpx, canvas.height);
-    gl.bindVertexArray(dropVAO);
-    gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, dGPU, 0, m * 5);
-    gl.drawArrays(gl.POINTS, 0, m);
-    gl.disable(gl.BLEND);
-  }
+  draw(up);
+  if ($('showhud').checked && running)
+    $('hud').textContent = `입자 ${np}  화면 ${fps.toFixed(0)}fps  계산 ${simMs.toFixed(1)}ms` +
+      (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}` : '');
 }
 requestAnimationFrame(frame);
 })();

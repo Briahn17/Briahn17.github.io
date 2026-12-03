@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0d1418">
+<title>물결 — 휴대폰 속 물</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1418; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    color: #eef6f8; touch-action: none; user-select: none; -webkit-user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; background: rgba(8, 14, 18, .66); text-align: center; padding: 24px; }
+  #overlay h1 { margin: 0; font-size: 28px; font-weight: 700; }
+  #overlay p { margin: 0; max-width: 340px; line-height: 1.55; opacity: .9; font-size: 15px; }
+  button { font: inherit; border: 0; border-radius: 999px; padding: 14px 28px; font-size: 17px;
+    font-weight: 600; background: #5cc8e8; color: #032430; cursor: pointer; }
+  #gear { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
+    width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35);
+    color: #fff; font-size: 22px; display: none; }
+  #panel { position: fixed; left: 12px; right: 12px; top: max(70px, calc(env(safe-area-inset-top) + 70px));
+    background: rgba(8, 16, 20, .93); border-radius: 18px; padding: 16px 18px; display: none;
+    font-size: 15px; max-width: 420px; margin: 0 auto; }
+  #panel label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
+  #panel input[type=range] { flex: 1; }
+  #panel .row { display: flex; gap: 8px; margin-top: 12px; }
+  #panel .row button { flex: 1; padding: 10px; font-size: 14px; background: #1f4552; color: #eef6f8; }
+  #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
+    font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
+    display: none; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+
+<div id="overlay">
+  <h1>💧 물결</h1>
+  <p>휴대폰 화면 뒤에 물이 담긴 투명한 상자가 있다고 생각해 보세요.
+     세우면 물이 아래로, 눕히면 바닥에 얇게 깔리고, 차가 흔들리면 그대로 출렁여요.
+     눈으로 보는 움직임과 몸이 느끼는 움직임을 맞춰 멀미를 줄이려는 앱이에요.</p>
+  <p style="font-size:13px;opacity:.65">화면을 톡 치면 물방울이 떨어져요. 컴퓨터에서는 드래그로 기울여 볼 수 있어요.</p>
+  <button id="start">시작하기</button>
+</div>
+
+<button id="gear" aria-label="설정">⚙︎</button>
+<div id="panel">
+  <label>물의 양 <input id="fill" type="range" min="0.1" max="0.8" step="0.01" value="0.4"></label>
+  <label>상자 깊이 <input id="depth" type="range" min="0.2" max="1.2" step="0.05" value="0.6"></label>
+  <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="2"><span id="sensv">2.0</span></label>
+  <label>출렁임 지속 <input id="damp" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+  <label>노면 진동 물결 <input id="vib" type="checkbox" checked></label>
+  <label>센서 값 표시 <input id="showhud" type="checkbox"></label>
+  <div class="row">
+    <button id="calib">기준 재설정</button>
+    <button id="reset">잔잔하게</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+// =====================================================================
+//  The phone is a closed box (device coordinates):
+//    x: right, y: top of the phone, z: out of the screen toward the viewer
+//    x ∈ [-W/2, W/2], y ∈ [-H/2, H/2], z ∈ [-D, 0]   (z = 0 is the screen glass)
+//  Units: the screen height H = 1.
+// =====================================================================
+const H = 1;
+let W = 0.46, D = 0.6, EYE = 1.35;
+let fillFrac = 0.4;
+
+// Water surface = plane dot(n, p) = c  (+ small ripples along n).
+// n follows the effective "up" with a damped spring (the fundamental slosh mode).
+let n = [0, 1, 0], nVel = [0, 0, 0], c = 0;
+let samples = new Float32Array(0), proj = new Float32Array(0);
+
+function initSamples() {
+  const k = 22, m = k * k * k;
+  samples = new Float32Array(m * 3); proj = new Float32Array(m);
+  let o = 0;
+  for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) for (let l = 0; l < k; l++) {
+    samples[o++] = ((i + Math.random()) / k - 0.5) * W;
+    samples[o++] = ((j + Math.random()) / k - 0.5) * H;
+    samples[o++] = -((l + Math.random()) / k) * D;
+  }
+}
+// plane offset so that the water volume stays constant (quantile of projections)
+function solvePlane() {
+  const m = proj.length;
+  for (let i = 0, o = 0; i < m; i++, o += 3) proj[i] = n[0] * samples[o] + n[1] * samples[o + 1] + n[2] * samples[o + 2];
+  proj.sort();
+  const q = fillFrac * (m - 1), i = Math.floor(q), t = q - i;
+  c = proj[i] + (proj[Math.min(m - 1, i + 1)] - proj[i]) * t;
+}
+
+// ---- ripples: 2D wave equation in the surface plane's tangent coordinates
+const M = 128;
+let R = 0.7;                         // half-size of the ripple domain
+let rh = new Float32Array(M * M), rv = new Float32Array(M * M);
+let t1 = [1, 0, 0], t2 = [0, 0, -1];
+function updateTangents() {
+  let a = [1, 0, 0];
+  if (Math.abs(dot(a, n)) > 0.9) a = [0, 1, 0];
+  const p = norm([a[0] - dot(a, n) * n[0], a[1] - dot(a, n) * n[1], a[2] - dot(a, n) * n[2]]);
+  // blend toward the new basis slowly so ripples don't swim
+  t1 = norm([t1[0] * 0.9 + p[0] * 0.1, t1[1] * 0.9 + p[1] * 0.1, t1[2] * 0.9 + p[2] * 0.1]);
+  t1 = norm([t1[0] - dot(t1, n) * n[0], t1[1] - dot(t1, n) * n[1], t1[2] - dot(t1, n) * n[2]]);
+  t2 = cross(n, t1);
+}
+function rippleStep(dt) {
+  const e = 2 * R / M, cw = 0.55, k = cw * cw * dt / (e * e), damp = Math.exp(-dt * 1.4);
+  for (let j = 1; j < M - 1; j++) for (let i = 1; i < M - 1; i++) {
+    const p = j * M + i;
+    rv[p] = (rv[p] + k * (rh[p - 1] + rh[p + 1] + rh[p - M] + rh[p + M] - 4 * rh[p])) * damp;
+  }
+  for (let p = 0; p < M * M; p++) rh[p] += rv[p] * dt;
+}
+function rippleDrop(u, v, radius, strength) {
+  const gx = (u / (2 * R) + 0.5) * M, gy = (v / (2 * R) + 0.5) * M, r = radius / (2 * R) * M;
+  const rr = Math.ceil(r * 2.5);
+  for (let j = Math.max(1, (gy | 0) - rr); j < Math.min(M - 1, (gy | 0) + rr); j++)
+    for (let i = Math.max(1, (gx | 0) - rr); i < Math.min(M - 1, (gx | 0) + rr); i++) {
+      const d2 = ((i - gx) ** 2 + (j - gy) ** 2) / (r * r);
+      rh[j * M + i] -= strength * Math.exp(-d2);
+    }
+}
+
+// ---- spray: droplets thrown out where the water climbs a wall fast
+const MAXD = 600, SCALE = 0.15;            // SCALE: metres per unit (screen height ≈ 15 cm)
+const dP = new Float32Array(MAXD * 3), dV = new Float32Array(MAXD * 3), dR = new Float32Array(MAXD);
+const dLife = new Float32Array(MAXD), dState = new Uint8Array(MAXD), dWall = new Int8Array(MAXD);
+const dGPU = new Float32Array(MAXD * 5);
+let dCursor = 0, prevN = [0, 1, 0], prevC = 0, haveprev = false;
+const WALLN = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]];
+
+function spawnDroplet(p, v, r) {
+  for (let k = 0; k < MAXD; k++) {
+    const i = (dCursor + k) % MAXD;
+    if (dState[i] === 0) {
+      dState[i] = 1; dR[i] = r; dLife[i] = 0;
+      dP[i * 3] = p[0]; dP[i * 3 + 1] = p[1]; dP[i * 3 + 2] = p[2];
+      dV[i * 3] = v[0]; dV[i * 3 + 1] = v[1]; dV[i * 3 + 2] = v[2];
+      dCursor = i + 1; return;
+    }
+  }
+}
+const planeF = p => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - c;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function sprayStep(dt, up) {
+  if (dt <= 0) return;
+  // --- emit: sample points on the water surface, find where it is rising fast
+  if (haveprev) {
+    const nd = [(n[0] - prevN[0]) / dt, (n[1] - prevN[1]) / dt, (n[2] - prevN[2]) / dt], cd = (c - prevC) / dt;
+    const TH = 0.75;                                     // ≈ 11 cm/s rise speed
+    for (let k = 0; k < 28; k++) {
+      const q = [rnd(-W / 2, W / 2), rnd(-H / 2, H / 2), rnd(-D, 0)];
+      const f0 = planeF(q);
+      const p = [q[0] - f0 * n[0], q[1] - f0 * n[1], q[2] - f0 * n[2]];
+      if (Math.abs(p[0]) > W / 2 || Math.abs(p[1]) > H / 2 || p[2] > 0 || p[2] < -D) continue;
+      const wallDist = Math.min(W / 2 - Math.abs(p[0]), H / 2 - Math.abs(p[1]), -p[2], D + p[2]);
+      if (wallDist > 0.06 && Math.random() > 0.15) continue;   // spray mostly comes off the walls
+      const rise = -(nd[0] * p[0] + nd[1] * p[1] + nd[2] * p[2] - cd);
+      if (rise <= TH) continue;
+      let count = (rise - TH) * 2.2;
+      while (count > 0) {
+        if (Math.random() < count) {
+          const sp = rise * rnd(0.9, 1.7), side = rise * 0.45;
+          const v = [n[0] * sp + rnd(-side, side), n[1] * sp + rnd(-side, side), n[2] * sp + rnd(-side, side)];
+          const pp = [p[0] + n[0] * 0.004, p[1] + n[1] * 0.004, p[2] + n[2] * 0.004];
+          spawnDroplet(pp, v, rnd(0.0035, 0.011));
+        }
+        count -= 1;
+      }
+    }
+  }
+  prevN = n.slice(); prevC = c; haveprev = true;
+
+  // --- move
+  const a = [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];   // gravity + car's inertia, in units/s²
+  const drag = Math.exp(-dt * 0.6);
+  for (let i = 0; i < MAXD; i++) {
+    if (dState[i] === 0) continue;
+    const o = i * 3;
+    dLife[i] += dt;
+    if (dState[i] === 1) {
+      dV[o] = (dV[o] + a[0] * dt) * drag; dV[o + 1] = (dV[o + 1] + a[1] * dt) * drag; dV[o + 2] = (dV[o + 2] + a[2] * dt) * drag;
+      dP[o] += dV[o] * dt; dP[o + 1] += dV[o + 1] * dt; dP[o + 2] += dV[o + 2] * dt;
+      const p = [dP[o], dP[o + 1], dP[o + 2]];
+      if (planeF(p) < 0 && dLife[i] > 0.03) {             // back into the water: a little ripple
+        rippleDrop(dot(p, t1), dot(p, t2), 0.012, Math.min(0.006, dR[i] * 0.5));
+        dState[i] = 0; continue;
+      }
+      // hit a wall or the screen glass -> sticks and starts to run down
+      let w = -1;
+      if (p[0] > W / 2) { p[0] = W / 2; w = 0; } else if (p[0] < -W / 2) { p[0] = -W / 2; w = 1; }
+      if (p[1] > H / 2) { p[1] = H / 2; w = 2; } else if (p[1] < -H / 2) { p[1] = -H / 2; w = 3; }
+      if (p[2] < -D) { p[2] = -D; w = 4; } else if (p[2] > -0.001) { p[2] = -0.001; w = 5; }
+      if (w >= 0) {
+        dP[o] = p[0]; dP[o + 1] = p[1]; dP[o + 2] = p[2];
+        dState[i] = 2; dWall[i] = w; dLife[i] = 0;
+        dR[i] *= 1.25;                                   // flattens out on the glass
+      }
+    } else {                                             // stuck: creep along the wall under gravity
+      const wn = WALLN[dWall[i]], an = dot(a, wn);
+      const crawl = dR[i] * 0.55;                        // bigger drops run faster
+      dP[o] += (a[0] - an * wn[0]) * crawl * dt;
+      dP[o + 1] += (a[1] - an * wn[1]) * crawl * dt;
+      dP[o + 2] += (a[2] - an * wn[2]) * crawl * dt;
+      dP[o] = Math.max(-W / 2, Math.min(W / 2, dP[o]));
+      dP[o + 1] = Math.max(-H / 2, Math.min(H / 2, dP[o + 1]));
+      dP[o + 2] = Math.max(-D, Math.min(-0.001, dP[o + 2]));
+      if (planeF([dP[o], dP[o + 1], dP[o + 2]]) < 0 || dLife[i] > 5 + (i % 7)) dState[i] = 0;
+    }
+  }
+}
+function packDroplets() {
+  let m = 0;
+  for (let i = 0; i < MAXD; i++) {
+    if (dState[i] === 0) continue;
+    const o = m * 5, life = dLife[i];
+    dGPU[o] = dP[i * 3]; dGPU[o + 1] = dP[i * 3 + 1]; dGPU[o + 2] = dP[i * 3 + 2]; dGPU[o + 3] = dR[i];
+    const fade = dState[i] === 2 ? Math.min(1, (5 + (i % 7) - life) / 1.2) : 1;
+    dGPU[o + 4] = dState[i] === 2 ? -fade : fade;
+    m++;
+  }
+  return m;
+}
+
+// =====================================================================
+//  WebGL2 ray tracer (one full-screen pass)
+// =====================================================================
+const canvas = $('c');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+if (!gl) {
+  $('overlay').innerHTML = '<h1>😢</h1><p>이 브라우저는 WebGL2를 지원하지 않아요. 최신 Safari나 Chrome에서 열어 주세요.</p>';
+  return;
+}
+
+const VS = `#version 300 es
+void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes;
+uniform vec3 uBox;          // W, H, D
+uniform float uEye;
+uniform vec3 uN, uT1, uT2, uLight;
+uniform float uC, uR, uAmp;
+uniform sampler2D uRip;
+out vec4 o;
+
+const vec3 ABSORB = vec3(1.7, 0.45, 0.26);
+const vec3 SCATTER = vec3(0.04, 0.20, 0.25);
+const float IOR = 1.333;
+
+float rip(vec3 p) {
+  vec2 q = vec2(dot(p, uT1), dot(p, uT2)) / (2.0 * uR) + 0.5;
+  return texture(uRip, q).r * uAmp;
+}
+float F(vec3 p) { return dot(uN, p) - uC - rip(p); }          // < 0 : inside water
+vec3 surfNormal(vec3 p) {
+  float e = 2.0 * uR / 128.0;
+  float du = (rip(p + uT1 * e) - rip(p - uT1 * e)) / (2.0 * e);
+  float dv = (rip(p + uT2 * e) - rip(p - uT2 * e)) / (2.0 * e);
+  return normalize(uN - du * uT1 - dv * uT2);
+}
+
+// distance to the box's inner walls; face: 0/1 = ±x, 2/3 = ±y, 4 = back, 5 = front glass
+float wallT(vec3 ro, vec3 rd, out int face) {
+  float t = 1e9; face = 4;
+  vec3 hi = vec3(uBox.x * 0.5, uBox.y * 0.5, 0.0), lo = vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z);
+  if (rd.x > 1e-6) { float k = (hi.x - ro.x) / rd.x; if (k < t) { t = k; face = 0; } }
+  if (rd.x < -1e-6) { float k = (lo.x - ro.x) / rd.x; if (k < t) { t = k; face = 1; } }
+  if (rd.y > 1e-6) { float k = (hi.y - ro.y) / rd.y; if (k < t) { t = k; face = 2; } }
+  if (rd.y < -1e-6) { float k = (lo.y - ro.y) / rd.y; if (k < t) { t = k; face = 3; } }
+  if (rd.z < -1e-6) { float k = (lo.z - ro.z) / rd.z; if (k < t) { t = k; face = 4; } }
+  if (rd.z > 1e-6) { float k = (hi.z - ro.z) / rd.z; if (k < t) { t = k; face = 5; } }
+  return max(t, 0.0);
+}
+float surfT(vec3 ro, vec3 rd, float tmax) {
+  float den = dot(uN, rd);
+  if (abs(den) < 1e-4) return -1.0;
+  float t = (uC - dot(uN, ro)) / den;
+  for (int i = 0; i < 3; i++) t -= F(ro + rd * t) / den;
+  return (t > 1e-4 && t < tmax) ? t : -1.0;
+}
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 tile(vec2 q) {
+  vec2 g = q / 0.085, f = fract(g), id = floor(g);
+  float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+  float grout = smoothstep(0.025, 0.06, e);
+  vec3 base = vec3(0.90, 0.94, 0.95) * (0.95 + 0.06 * hash(id));
+  base *= 1.0 - 0.05 * smoothstep(0.06, 0.5, e);
+  return mix(vec3(0.60, 0.67, 0.70), base, grout);
+}
+float caustic(vec3 p) {
+  float s = -F(p);
+  if (s <= 0.0) return 1.0;
+  float cl = max(dot(uN, uLight), 0.2);
+  vec3 q = p + uLight * (s / cl);
+  float e = 2.0 * uR / 128.0 * 1.3;
+  float lap = rip(q + uT1 * e) + rip(q - uT1 * e) + rip(q + uT2 * e) + rip(q - uT2 * e) - 4.0 * rip(q);
+  return clamp(1.0 - lap / (e * e) * s * 0.55, 0.55, 1.9);
+}
+vec3 faceNormal(int f) {
+  if (f == 0) return vec3(-1, 0, 0); if (f == 1) return vec3(1, 0, 0);
+  if (f == 2) return vec3(0, -1, 0); if (f == 3) return vec3(0, 1, 0);
+  if (f == 4) return vec3(0, 0, 1); return vec3(0, 0, -1);
+}
+vec3 shadeWall(vec3 p, int f) {
+  if (f == 5) return vec3(0.10, 0.12, 0.13);                    // looking back out through the screen
+  vec2 q = f <= 1 ? p.zy : (f <= 3 ? p.xz : p.xy);
+  vec3 col = tile(q);
+  // ambient occlusion along the box edges
+  vec3 dd = vec3(uBox.x * 0.5 - abs(p.x), uBox.y * 0.5 - abs(p.y), min(-p.z, uBox.z + p.z));
+  float a = dd.x, b = dd.y, cc = dd.z;
+  float second = max(min(a, b), min(max(a, b), cc));
+  col *= 0.6 + 0.4 * smoothstep(0.0, 0.12, second);
+  // light from the real-world ceiling
+  col *= 0.62 + 0.45 * max(dot(faceNormal(f), uLight), 0.0);
+  float fw = F(p);
+  if (fw < 0.0) col *= 0.7 + 0.3 * caustic(p) + 0.0;
+  else col *= 1.0 - 0.15 * exp(-fw / 0.01);                    // wet band above the water line
+  return col;
+}
+vec3 absorb(vec3 col, float L) { vec3 tr = exp(-ABSORB * L); return col * tr + SCATTER * (1.0 - tr); }
+
+// secondary ray: no more refraction, but accounts for the water it passes through
+vec3 secondary(vec3 ro, vec3 rd, bool inW) {
+  int f; float tw = wallT(ro, rd, f);
+  float ts = surfT(ro, rd, tw);
+  float wl = inW ? (ts > 0.0 ? ts : tw) : (ts > 0.0 ? tw - ts : 0.0);
+  return absorb(shadeWall(ro + rd * tw, f), wl);
+}
+float spec(vec3 r) { float s = max(dot(r, uLight), 0.0); return pow(s, 600.0) * 3.0 + pow(s, 60.0) * 0.18; }
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 S = vec3((uv.x - 0.5) * uBox.x, (uv.y - 0.5) * uBox.y, 0.0);
+  vec3 E = vec3(0.0, 0.0, uEye);
+  vec3 d = normalize(S - E);
+  bool inW = F(S) < 0.0;
+  int f; float tw = wallT(S, d, f);
+  float ts = surfT(S, d, tw);
+  vec3 col;
+  if (ts < 0.0) {
+    col = shadeWall(S + d * tw, f);
+    if (inW) col = absorb(col, tw);
+  } else {
+    vec3 p = S + d * ts;
+    vec3 N = surfNormal(p);
+    if (!inW) {                                             // air -> water
+      float ci = max(dot(-d, N), 0.0);
+      float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
+      vec3 rr = reflect(d, N), tt = refract(d, N, 1.0 / IOR);
+      col = mix(secondary(p + tt * 1e-3, tt, true), secondary(p + rr * 1e-3, rr, false), fr);
+      col += vec3(1.0, 0.98, 0.94) * spec(rr);
+    } else {                                                // water -> air (seen from below)
+      vec3 N2 = -N;
+      vec3 tt = refract(d, N2, IOR), rr = reflect(d, N2);
+      if (dot(tt, tt) < 1e-6) col = secondary(p + rr * 1e-3, rr, true);   // total internal reflection
+      else {
+        float ci = max(dot(-d, N2), 0.0);
+        float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
+        col = mix(secondary(p + tt * 1e-3, tt, false), secondary(p + rr * 1e-3, rr, true), fr);
+      }
+      col = absorb(col, ts);
+    }
+  }
+  // the water line where it touches the screen glass
+  float fs = F(S);
+  col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.0025) * 0.35;
+  col *= 1.0 - 0.10 * exp(-max(fs, 0.0) / 0.006) * step(0.0, fs);
+  // faint reflection on the screen glass itself
+  col += vec3(1.0) * 0.035 * smoothstep(0.2, 1.0, uv.y + (1.0 - uv.x) * 0.3);
+  o = vec4(pow(col, vec3(1.0 / 1.08)), 1.0);
+}`;
+
+function compile(type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+const U = {};
+for (let i = 0, k = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < k; i++) {
+  const nm = gl.getActiveUniform(prog, i).name; U[nm] = gl.getUniformLocation(prog, nm);
+}
+const DROP_VS = `#version 300 es
+in vec4 aP; in float aA;
+uniform vec3 uBox; uniform float uEye, uHpx;
+out float vA; out float vStuck;
+void main() {
+  float s = uEye / (uEye - aP.z);
+  gl_Position = vec4(aP.x * s / (uBox.x * 0.5), aP.y * s / (uBox.y * 0.5), 0.0, 1.0);
+  gl_PointSize = max(1.5, 2.0 * aP.w * s / uBox.y * uHpx);
+  vA = abs(aA); vStuck = aA < 0.0 ? 1.0 : 0.0;
+}`;
+const DROP_FS = `#version 300 es
+precision mediump float;
+in float vA; in float vStuck;
+out vec4 o;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0; q.y = -q.y;
+  float d = length(q);
+  if (d > 1.0) discard;
+  float rim = smoothstep(0.55, 1.0, d);
+  float hl = exp(-dot(q - vec2(-0.32, 0.38), q - vec2(-0.32, 0.38)) * 22.0);
+  float glow = exp(-dot(q - vec2(0.18, -0.42), q - vec2(0.18, -0.42)) * 6.0);   // light focused by the drop
+  vec3 col = vec3(0.62, 0.80, 0.86) * (0.35 + 0.65 * glow);
+  col *= 1.0 - 0.55 * rim;
+  col += vec3(1.0) * hl * (vStuck > 0.5 ? 0.8 : 1.0);
+  float a = (0.42 + 0.5 * rim + hl) * smoothstep(1.0, 0.85, d) * vA;
+  a = clamp(a, 0.0, 1.0) * (vStuck > 0.5 ? 0.8 : 1.0);
+  o = vec4(col * a, a);
+}`;
+const dropProg = gl.createProgram();
+gl.attachShader(dropProg, compile(gl.VERTEX_SHADER, DROP_VS));
+gl.attachShader(dropProg, compile(gl.FRAGMENT_SHADER, DROP_FS));
+gl.linkProgram(dropProg);
+if (!gl.getProgramParameter(dropProg, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(dropProg));
+const DU = {
+  uBox: gl.getUniformLocation(dropProg, 'uBox'), uEye: gl.getUniformLocation(dropProg, 'uEye'),
+  uHpx: gl.getUniformLocation(dropProg, 'uHpx') };
+const dropVAO = gl.createVertexArray(), dropBuf = gl.createBuffer();
+gl.bindVertexArray(dropVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
+gl.bufferData(gl.ARRAY_BUFFER, dGPU.byteLength, gl.DYNAMIC_DRAW);
+{
+  const lp = gl.getAttribLocation(dropProg, 'aP'), la = gl.getAttribLocation(dropProg, 'aA');
+  gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 4, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 1, gl.FLOAT, false, 20, 16);
+}
+gl.bindVertexArray(null);
+const vao = gl.createVertexArray();
+const ripTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, ripTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, M, M, 0, gl.RED, gl.FLOAT, rh);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+// =====================================================================
+//  Sensors: accelerationIncludingGravity ("up" + reaction to the car's motion)
+//  is exactly what the water feels. Tilt stays 1:1, car motion is amplified.
+// =====================================================================
+const f = [0, 9.81, 0], fSlow = [0, 9.81, 0];
+let fInit = false, sensorAlive = false, lastT = 0, vibration = 0;
+function onMotion(e) {
+  const ig = e.accelerationIncludingGravity;
+  if (!ig || ig.x == null) return;
+  sensorAlive = true;
+  const now = performance.now(), dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
+  lastT = now;
+  const raw = [ig.x, ig.y, ig.z];
+  if (!fInit) { for (let k = 0; k < 3; k++) f[k] = fSlow[k] = raw[k]; fInit = true; }
+  const a1 = 1 - Math.exp(-dt / 0.05), a2 = 1 - Math.exp(-dt / 1.0);
+  let jit = 0;
+  for (let k = 0; k < 3; k++) { jit += (raw[k] - f[k]) ** 2; f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
+  vibration += (Math.sqrt(jit) - vibration) * (1 - Math.exp(-dt / 0.3));
+}
+
+// =====================================================================
+//  Input: tap = drop; drag (no sensor) = tilt the virtual phone
+// =====================================================================
+let demo = { roll: 0, pitch: 0.75 };       // pitch: how far the phone leans back
+let drag = null, moved = false;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, r: demo.roll, p: demo.pitch }; moved = false; });
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.hypot(dx, dy) > 10) moved = true;
+  if (moved && !sensorAlive) {
+    demo.roll = drag.r + dx / innerWidth * 2.2;
+    demo.pitch = Math.max(-0.3, Math.min(1.6, drag.p + dy / innerHeight * 2.5));
+  }
+});
+addEventListener('pointerup', e => {
+  if (drag && !moved) {
+    const S = [(e.clientX / innerWidth - 0.5) * W, (0.5 - e.clientY / innerHeight) * H, 0];
+    const d = norm([S[0], S[1], -EYE]);
+    const den = dot(n, d);
+    let p = S;
+    if (Math.abs(den) > 1e-3) { const t = (c - dot(n, S)) / den; if (t > 0) p = [S[0] + d[0] * t, S[1] + d[1] * t, S[2] + d[2] * t]; }
+    rippleDrop(dot(p, t1), dot(p, t2), 0.02, 0.025);
+  }
+  drag = null;
+});
+const keys = {};
+addEventListener('keydown', e => keys[e.key] = true);
+addEventListener('keyup', e => keys[e.key] = false);
+
+// =====================================================================
+//  UI
+// =====================================================================
+const st = JSON.parse(localStorage.getItem('mw3') || '{}');
+const fillEl = $('fill'), depthEl = $('depth'), sens = $('sens'), damp = $('damp'), vib = $('vib'), showhud = $('showhud');
+if (st.fill) fillEl.value = st.fill;
+if (st.depth) depthEl.value = st.depth;
+if (st.sens) sens.value = st.sens;
+if (st.damp != null) damp.value = st.damp;
+if (st.vib != null) vib.checked = st.vib;
+showhud.checked = !!st.hud;
+function save() {
+  $('sensv').textContent = (+sens.value).toFixed(1);
+  $('hud').style.display = showhud.checked ? 'block' : 'none';
+  fillFrac = +fillEl.value;
+  if (D !== +depthEl.value * W) { D = +depthEl.value * W; initSamples(); }
+  localStorage.setItem('mw3', JSON.stringify({ fill: fillEl.value, depth: depthEl.value, sens: sens.value,
+    damp: damp.value, vib: vib.checked, hud: showhud.checked }));
+}
+[fillEl, depthEl, sens, damp, vib, showhud].forEach(el => el.addEventListener('input', save));
+$('gear').onclick = () => { const p = $('panel'); p.style.display = p.style.display === 'block' ? 'none' : 'block'; };
+$('calib').onclick = () => { fInit = false; };
+$('reset').onclick = () => { rh.fill(0); rv.fill(0); nVel = [0, 0, 0]; dState.fill(0); };
+
+let running = false;
+async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+$('start').onclick = async () => {
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try { await DeviceMotionEvent.requestPermission(); } catch (_) {}
+  }
+  addEventListener('devicemotion', onMotion);
+  keepAwake();
+  try { screen.orientation.lock('portrait').catch(() => {}); } catch (_) {}
+  $('overlay').style.display = 'none';
+  $('gear').style.display = 'block';
+  running = true;
+  setTimeout(() => {
+    if (!sensorAlive) {
+      const hud = $('hud'); hud.style.display = 'block';
+      hud.textContent = '가속도 센서를 찾지 못했어요.\n드래그해서 휴대폰을 기울여 보고, 톡 쳐서 물방울을 떨어뜨려 보세요.';
+    }
+  }, 1500);
+};
+
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 1.75);
+  canvas.width = Math.round(innerWidth * dpr);
+  canvas.height = Math.round(innerHeight * dpr);
+  W = innerWidth / innerHeight * H;
+  D = +depthEl.value * W;
+  EYE = 1.35 * H;
+  R = 0.5 * Math.hypot(W, H, D) * 1.05;
+  initSamples();
+}
+addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(resize, 150); });
+resize();
+save();
+
+// =====================================================================
+//  Main loop
+// =====================================================================
+let last = performance.now(), tAll = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; tAll += dt;
+
+  // effective "up" the water feels, in device coordinates
+  let up;
+  if (sensorAlive) {
+    const s = +sens.value;
+    up = [fSlow[0] + s * (f[0] - fSlow[0]), fSlow[1] + s * (f[1] - fSlow[1]), fSlow[2] + s * (f[2] - fSlow[2])];
+  } else {
+    if (!running) demo.roll = Math.sin(tAll * 0.9) * 0.35;
+    demo.roll += ((keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0)) * dt * 1.5;
+    demo.pitch += ((keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0)) * dt * 1.5;
+    const r = demo.roll, p = demo.pitch;
+    up = [-Math.sin(r) * Math.cos(p), Math.cos(r) * Math.cos(p), Math.sin(p)];
+  }
+  const g = Math.max(1e-3, len(up)), target = norm(up);
+
+  // fundamental slosh: damped spring on the surface normal (ω from the box size and gravity)
+  const L = Math.max(W, D, 0.2), omega = Math.sqrt(9.81 / 0.3 * Math.PI / L * Math.min(1, g / 9.81)) ;
+  const zeta = 0.025 + 0.12 * (1 - +damp.value);
+  const sub = 4, h = dt / sub;
+  for (let i = 0; i < sub; i++) {
+    for (let k = 0; k < 3; k++) {
+      nVel[k] += (omega * omega * (target[k] - n[k]) - 2 * zeta * omega * nVel[k]) * h;
+      n[k] += nVel[k] * h;
+    }
+    n = norm(n);
+    const vd = dot(nVel, n); for (let k = 0; k < 3; k++) nVel[k] -= vd * n[k];
+  }
+  solvePlane();
+  updateTangents();
+  sprayStep(dt, up);
+
+  // ripples: road vibration, slosh-induced, and a slow ambient drip before start
+  const slosh = len(nVel);
+  if (vib.checked && sensorAlive && vibration > 0.3 && Math.random() < Math.min(0.7, vibration * 0.3))
+    rippleDrop((Math.random() - 0.5) * 2 * R * 0.6, (Math.random() - 0.5) * 2 * R * 0.6, 0.012, Math.min(0.012, 0.004 * vibration));
+  if (slosh > 0.6 && Math.random() < 0.3)
+    rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.015, 0.002 * Math.min(3, slosh));
+  if (!running && Math.random() < 0.02) rippleDrop((Math.random() - 0.5) * W, (Math.random() - 0.5) * W, 0.02, 0.04);
+  const rsub = Math.max(1, Math.ceil(dt * 0.55 / (2 * R / M) / 0.45));
+  for (let i = 0; i < rsub; i++) rippleStep(dt / rsub);
+
+  draw();
+  if (showhud.checked && sensorAlive)
+    $('hud').textContent = `up  ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}\n진동 ${vibration.toFixed(2)}`;
+}
+
+function draw() {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.bindTexture(gl.TEXTURE_2D, ripTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, M, M, gl.RED, gl.FLOAT, rh);
+  gl.useProgram(prog);
+  gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.uniform3f(U.uBox, W, H, D);
+  gl.uniform1f(U.uEye, EYE);
+  gl.uniform3fv(U.uN, n); gl.uniform3fv(U.uT1, t1); gl.uniform3fv(U.uT2, t2);
+  // light comes from the real ceiling: tilt it a little so highlights aren't dead centre
+  const lt = norm([n[0] * 0.9 + 0.25, n[1] * 0.9 + 0.2, n[2] * 0.9 + 0.35]);
+  gl.uniform3fv(U.uLight, lt);
+  gl.uniform1f(U.uC, c); gl.uniform1f(U.uR, R); gl.uniform1f(U.uAmp, 1.0);
+  gl.uniform1i(U.uRip, 0);
+  gl.bindVertexArray(vao);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  const m = packDroplets();
+  if (m > 0) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(dropProg);
+    gl.uniform3f(DU.uBox, W, H, D); gl.uniform1f(DU.uEye, EYE); gl.uniform1f(DU.uHpx, canvas.height);
+    gl.bindVertexArray(dropVAO);
+    gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, dGPU, 0, m * 5);
+    gl.drawArrays(gl.POINTS, 0, m);
+    gl.disable(gl.BLEND);
+  }
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
