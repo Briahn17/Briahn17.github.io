@@ -268,7 +268,7 @@ const FWD = new Int8Array([0,0,0, 1,0,0, -1,1,0, 0,1,0, 1,1,0, -1,-1,1, 0,-1,1, 
 // raises the low columns. Without this the particles can lock into a slightly sloped "pile".
 const LB = 24;
 let LMAX = new Float32Array(LB * LB), LCNT = new Int32Array(LB * LB), LBIN = new Int32Array(0);
-let steadyT = 0, steadySince = 0, prevG = null, asleep = false, FADE = null, FLEV = null, fadeT0 = 0;
+let PREVF = null, surfMove = 1, steadyT = 0, steadySince = 0, prevG = null, asleep = false, FADE = null, FLEV = null, fadeT0 = 0;
 function level(dt, g, steady) {
   const gl = Math.hypot(g[0], g[1], g[2]);
   if (gl < 1e-3) return;
@@ -303,7 +303,7 @@ function level(dt, g, steady) {
     if (ex <= 0.002) continue;
     const s = P[o] * u[0] + P[o + 1] * u[1] + P[o + 2] * u[2];
     if (s < LMAX[b] - 3 * r) continue;                // only the top layer of that column
-    const k = Math.min(ex, 0.03) * (steady > 0.6 ? 6.0 : 4.0);
+    const k = Math.min(ex, 0.03) * 4.0;
     VEL[o] -= u[0] * k; VEL[o + 1] -= u[1] * k; VEL[o + 2] -= u[2] * k;
   }
 }
@@ -583,7 +583,7 @@ onmessage = e => {
     if (steadyT === 0) { asleep = false; FADE = null; }
     if (asleep) {
       if (FADE) {                                  // crossfade the surface into the exactly level one
-        const t = Math.min(1, (tNow - fadeT0) / 600), k = t * t * (3 - 2 * t);
+        const t = Math.min(1, (tNow - fadeT0) / 1000), k = t * t * (3 - 2 * t);
         for (let a = 0; a < FR.length; a++) FR[a] = FADE[a] + (FLEV[a] - FADE[a]) * k;
         if (t >= 1) FADE = null;
         const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
@@ -592,7 +592,7 @@ onmessage = e => {
       }
       postMessage({ type: 'idle' }); return;
     }
-    const damp = Math.exp(-dt * (0.8 + (steadyT > 1.0 ? Math.min(6, (steadyT - 1.0) * 3) : 0)));   // small-cup wall friction + settling
+    const damp = Math.exp(-dt * 0.8);                 // small-cup wall friction (no extra braking: let it level by itself)
     for (let s = 0; s < sub; s++) {
       for (let o = 0; o < np * 3; o += 3) { VEL[o] += m.g[0] * dt; VEL[o + 1] += m.g[1] * dt; VEL[o + 2] += m.g[2] * dt; }
       transfer(true, 0);
@@ -613,20 +613,31 @@ onmessage = e => {
       emitSpray(dt);
       moveSpray(dt, m.g);
     }
-    if (steadyT > 3.0 && !asleep) {
-      let v2 = 0; for (let o = 0; o < np * 3; o++) v2 += VEL[o] * VEL[o];
-      if (v2 / np < 0.0004 || steadyT > 4.0) {          // rms speed < 2 cm/s, or long enough
+    if (!asleep) {
+      buildField(0);
+      // how much is the visible surface still moving? (particle jitter alone gives ~0.02)
+      if (PREVF && PREVF.length === FR.length) {
+        let d = 0, n = 0;
+        for (let a = 0; a < FR.length; a++) {
+          const x = FR[a], y = PREVF[a];
+          if ((x > 0.2 && x < 0.8) || (y > 0.2 && y < 0.8)) { d += Math.abs(x - y); n++; }
+        }
+        const c = n ? d / n : 0;
+        surfMove += (c - surfMove) * Math.min(1, m.dt / 0.3);
+      } else surfMove = 1;
+      if (!PREVF || PREVF.length !== FR.length) PREVF = new Float32Array(FR.length);
+      PREVF.set(FR);
+    }
+    if (steadyT > 0.8 && !asleep) {
+      if (surfMove < 0.032 || steadyT > 5.0) {          // it has levelled by itself and gone calm: just stop here
         asleep = true;
-        // the particle pile can't settle perfectly flat by itself (it jams like sand), so lay the water
-        // down exactly perpendicular to gravity and crossfade to it.
-        buildField(4); FADE = new Float32Array(FR);
+        FADE = new Float32Array(FR);
+        // it is already within a degree or two of level: ease the last bit into an exactly flat, glassy surface
         const gl = Math.hypot(m.g[0], m.g[1], m.g[2]) || 1;
-        levelField([-m.g[0] / gl, -m.g[1] / gl, -m.g[2] / gl]);   // same volume as on screen now
-        seed([-m.g[0] / gl, -m.g[1] / gl, -m.g[2] / gl], 0, true);
+        levelField([-m.g[0] / gl, -m.g[1] / gl, -m.g[2] / gl]);
         FLEV = new Float32Array(FR); FR.set(FADE); fadeT0 = tNow;
       }
     }
-    buildField(asleep ? 4 : steadyT > 1.5 ? Math.min(4, Math.floor((steadyT - 1.5) * 2)) : 0);
     const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
     postMessage({ type: 'pos', pos: out, field, spray, dims: [rx, ry, rz], ms: performance.now() - t0 }, [out.buffer, field.buffer, spray.buffer]);
   }
