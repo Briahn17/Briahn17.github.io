@@ -106,6 +106,49 @@ function init(c) {
   hnx = Math.ceil(W / hs) + 1; hny = Math.ceil(H / hs) + 1; hnz = Math.ceil(D / hs) + 1;
   hFirst = new Int32Array(hnx * hny * hnz + 1); hIds = new Int32Array(np); pCell = new Int32Array(np);
   rest = 0;
+  initField();
+}
+
+
+// ---- density field for rendering: particles splatted with a smooth kernel, then blurred.
+// The renderer ray-traces its 0.5 iso-surface at full screen resolution.
+let FR, TMP, rx, ry, rz;
+function initField() {
+  const vs = h * 0.5;
+  rx = Math.max(4, Math.round(W / vs)); ry = Math.max(4, Math.round(H / vs)); rz = Math.max(4, Math.round(D / vs));
+  FR = new Float32Array(rx * ry * rz); TMP = new Float32Array(rx * ry * rz);
+}
+function buildField() {
+  FR.fill(0);
+  const sx = rx / W, sy = ry / H, sz = rz / D, R = 1.7, R2 = R * R, amp = 1.0, rxy = rx * ry;
+  for (let o = 0; o < np * 3; o += 3) {
+    const gx = (P[o] + W / 2) * sx - 0.5, gy = (P[o + 1] + H / 2) * sy - 0.5, gz = (P[o + 2] + D) * sz - 0.5;
+    const i0 = Math.max(0, Math.ceil(gx - R)), i1 = Math.min(rx - 1, Math.floor(gx + R));
+    const j0 = Math.max(0, Math.ceil(gy - R)), j1 = Math.min(ry - 1, Math.floor(gy + R));
+    const k0 = Math.max(0, Math.ceil(gz - R)), k1 = Math.min(rz - 1, Math.floor(gz + R));
+    for (let k = k0; k <= k1; k++) {
+      const dz2 = (k - gz) * (k - gz);
+      for (let j = j0; j <= j1; j++) {
+        const dyz = dz2 + (j - gy) * (j - gy);
+        if (dyz >= R2) continue;
+        const row = j * rx + k * rxy;
+        for (let i = i0; i <= i1; i++) {
+          const d2 = dyz + (i - gx) * (i - gx);
+          if (d2 < R2) { const q = 1 - d2 / R2; FR[row + i] += amp * q * q; }
+        }
+      }
+    }
+  }
+  // separable [1 2 1]/4 blur, clamped at the walls
+  const pass = (src, dst, stride, count, len) => {
+    for (let a = 0; a < src.length; a++) {
+      const c = Math.floor(a / stride) % len;
+      const l = c > 0 ? src[a - stride] : src[a], r = c < len - 1 ? src[a + stride] : src[a];
+      dst[a] = 0.25 * l + 0.5 * src[a] + 0.25 * r;
+    }
+  };
+  pass(FR, TMP, 1, 0, rx); pass(TMP, FR, rx, 0, ry); pass(FR, TMP, rxy, 0, rz);
+  FR.set(TMP);
 }
 
 function integrate(dt, g) {
@@ -287,8 +330,9 @@ onmessage = e => {
       solve(m.iters);
       transfer(false, 0.92);
     }
-    const out = new Float32Array(P);
-    postMessage({ type: 'pos', pos: out, ms: performance.now() - t0 }, [out.buffer]);
+    buildField();
+    const out = new Float32Array(P), field = new Float32Array(FR);
+    postMessage({ type: 'pos', pos: out, field, dims: [rx, ry, rz], ms: performance.now() - t0 }, [out.buffer, field.buffer]);
   }
 };
 </script>
@@ -306,45 +350,71 @@ function fail(msg) {
 }
 
 // ---------------- box geometry (device coords; screen height H = 1) ----------------
+//  x: right, y: top of the phone, z: out of the screen.  Box: x∈[-W/2,W/2], y∈[-H/2,H/2], z∈[-D,0]
 const H = 1;
 let W = 0.46, D = 0.28, EYE = 1.35;
 const SCALE = 0.2;                    // metres per unit: the screen behaves like a 20 cm tall tank
 
-// ---------------- WebGL2 setup ----------------
+// ---------------- WebGL2 ----------------
 const canvas = $('c');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
 if (!gl) { fail('이 브라우저는 WebGL2를 지원하지 않아요.'); return; }
-const hasF32 = !!gl.getExtension('EXT_color_buffer_float');
-if (!hasF32 && !gl.getExtension('EXT_color_buffer_half_float')) {
-  fail('이 기기의 브라우저는 실시간 유체 그리기에 필요한 기능(부동소수점 렌더 타깃)을 지원하지 않아요.'); return;
-}
 
-function compile(type, src) {
-  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
-  return sh;
-}
-function program(vs, fs) {
-  const p = gl.createProgram();
-  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const U = {};
-  for (let i = 0, k = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < k; i++) {
-    const nm = gl.getActiveUniform(p, i).name; U[nm] = gl.getUniformLocation(p, nm);
-  }
-  return { p, U };
-}
-
-const QUAD_VS = `#version 300 es
+const VS = `#version 300 es
 out vec2 vUV;
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUV = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 
-// --- 1. the empty box (tiled inner walls), ray-traced
-const BG_FS = `#version 300 es
+// Full-resolution ray tracer through the simulated water (iso-surface of the particle density field)
+const FS = `#version 300 es
 precision highp float;
+precision highp sampler3D;
 in vec2 vUV; out vec4 o;
-uniform vec3 uBox, uLight; uniform float uEye;
+uniform sampler3D uF;
+uniform vec3 uBox, uVox, uLight;
+uniform float uEye, uIso;
+const vec3 ABSORB = vec3(1.9, 0.48, 0.27);
+const vec3 SCATTER = vec3(0.04, 0.20, 0.25);
+const float IOR = 1.333;
+
+float fld(vec3 p) { return texture(uF, vec3(p.x / uBox.x + 0.5, p.y / uBox.y + 0.5, p.z / uBox.z + 1.0)).r; }
+vec3 nrm(vec3 p) {
+  vec3 e = uBox / uVox;
+  vec3 g = vec3(fld(p + vec3(e.x, 0, 0)) - fld(p - vec3(e.x, 0, 0)),
+                fld(p + vec3(0, e.y, 0)) - fld(p - vec3(0, e.y, 0)),
+                fld(p + vec3(0, 0, e.z)) - fld(p - vec3(0, 0, e.z))) / (2.0 * e);
+  return -normalize(g + vec3(1e-7));                      // points out of the water
+}
+float wallT(vec3 ro, vec3 rd, out int face) {
+  float t = 1e9; face = 4;
+  vec3 hi = vec3(uBox.x * 0.5, uBox.y * 0.5, 0.0), lo = vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z);
+  if (rd.x > 1e-6) { float k = (hi.x - ro.x) / rd.x; if (k < t) { t = k; face = 0; } }
+  if (rd.x < -1e-6) { float k = (lo.x - ro.x) / rd.x; if (k < t) { t = k; face = 1; } }
+  if (rd.y > 1e-6) { float k = (hi.y - ro.y) / rd.y; if (k < t) { t = k; face = 2; } }
+  if (rd.y < -1e-6) { float k = (lo.y - ro.y) / rd.y; if (k < t) { t = k; face = 3; } }
+  if (rd.z < -1e-6) { float k = (lo.z - ro.z) / rd.z; if (k < t) { t = k; face = 4; } }
+  if (rd.z > 1e-6) { float k = (hi.z - ro.z) / rd.z; if (k < t) { t = k; face = 5; } }
+  return max(t, 0.0);
+}
+// first crossing of the water surface along a ray (sphere-free marching + bisection)
+float march(vec3 ro, vec3 rd, float tmax, bool inside, float stepMul) {
+  vec3 e = uBox / uVox;
+  float st = min(min(e.x, e.y), e.z) * stepMul;
+  float prevT = 0.0, t = st * 0.5;
+  for (int i = 0; i < 200; i++) {
+    if (t > tmax) break;
+    bool w = fld(ro + rd * t) > uIso;
+    if (w != inside) {
+      float a = prevT, b = t;
+      for (int k = 0; k < 6; k++) {
+        float m = 0.5 * (a + b);
+        if ((fld(ro + rd * m) > uIso) != inside) b = m; else a = m;
+      }
+      return b;
+    }
+    prevT = t; t += st;
+  }
+  return -1.0;
+}
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec3 tile(vec2 q) {
   vec2 g = q / 0.085, f = fract(g), id = floor(g);
@@ -352,183 +422,96 @@ vec3 tile(vec2 q) {
   vec3 base = vec3(0.90, 0.94, 0.95) * (0.95 + 0.06 * hash(id)) * (1.0 - 0.05 * smoothstep(0.06, 0.5, e));
   return mix(vec3(0.60, 0.67, 0.70), base, smoothstep(0.025, 0.06, e));
 }
-void main() {
-  vec3 S = vec3((vUV.x - 0.5) * uBox.x, (vUV.y - 0.5) * uBox.y, 0.0);
-  vec3 d = normalize(S - vec3(0.0, 0.0, uEye));
-  vec3 hi = vec3(uBox.x * 0.5, uBox.y * 0.5, 0.0), lo = vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z);
-  float t = 1e9; int f = 4;
-  if (d.x > 1e-6) { float k = (hi.x - S.x) / d.x; if (k < t) { t = k; f = 0; } }
-  if (d.x < -1e-6) { float k = (lo.x - S.x) / d.x; if (k < t) { t = k; f = 1; } }
-  if (d.y > 1e-6) { float k = (hi.y - S.y) / d.y; if (k < t) { t = k; f = 2; } }
-  if (d.y < -1e-6) { float k = (lo.y - S.y) / d.y; if (k < t) { t = k; f = 3; } }
-  { float k = (lo.z - S.z) / d.z; if (k < t) { t = k; f = 4; } }
-  vec3 p = S + d * t;
+vec3 faceN(int f) {
+  if (f == 0) return vec3(-1, 0, 0); if (f == 1) return vec3(1, 0, 0);
+  if (f == 2) return vec3(0, -1, 0); if (f == 3) return vec3(0, 1, 0);
+  if (f == 4) return vec3(0, 0, 1); return vec3(0, 0, -1);
+}
+vec3 shadeWall(vec3 p, int f) {
+  if (f == 5) return vec3(0.10, 0.12, 0.13);              // looking back out through the screen
   vec2 q = f <= 1 ? p.zy : (f <= 3 ? p.xz : p.xy);
-  vec3 nrm = f == 0 ? vec3(-1, 0, 0) : f == 1 ? vec3(1, 0, 0) : f == 2 ? vec3(0, -1, 0) : f == 3 ? vec3(0, 1, 0) : vec3(0, 0, 1);
   vec3 col = tile(q);
   float a = uBox.x * 0.5 - abs(p.x), b = uBox.y * 0.5 - abs(p.y), c = min(-p.z, uBox.z + p.z);
   col *= 0.6 + 0.4 * smoothstep(0.0, 0.12, max(min(a, b), min(max(a, b), c)));
-  col *= 0.62 + 0.45 * max(dot(nrm, uLight), 0.0);
-  o = vec4(col, 1.0);
-}`;
-
-// --- 2. particles as spheres -> linear depth / thickness
-const PART_VS = `#version 300 es
-in vec3 aPos;
-uniform mat4 uP; uniform float uEye, uRad, uFocalPx;
-out vec3 vView;
-void main() {
-  vec3 v = aPos - vec3(0.0, 0.0, uEye);
-  vView = v;
-  gl_Position = uP * vec4(v, 1.0);
-  gl_PointSize = max(1.0, 2.0 * uRad * uFocalPx / -v.z);
-}`;
-const DEPTH_FS = `#version 300 es
-precision highp float;
-in vec3 vView; out vec4 o;
-uniform mat4 uP; uniform float uRad;
-void main() {
-  vec2 q = gl_PointCoord * 2.0 - 1.0; q.y = -q.y;
-  float r2 = dot(q, q);
-  if (r2 > 1.0) discard;
-  vec3 p = vView + vec3(q * uRad, sqrt(1.0 - r2) * uRad);
-  vec4 clip = uP * vec4(p, 1.0);
-  gl_FragDepth = clip.z / clip.w * 0.5 + 0.5;
-  o = vec4(-p.z, 0.0, 0.0, 1.0);
-}`;
-const THICK_FS = `#version 300 es
-precision highp float;
-in vec3 vView; out vec4 o;
-uniform float uRad;
-void main() {
-  vec2 q = gl_PointCoord * 2.0 - 1.0;
-  float r2 = dot(q, q);
-  if (r2 > 1.0) discard;
-  o = vec4(sqrt(1.0 - r2) * uRad * 0.75, 0.0, 0.0, 1.0);
-}`;
-
-// --- 3. bilateral smoothing of the depth (turns spheres into one surface)
-const BLUR_FS = `#version 300 es
-precision highp float;
-in vec2 vUV; out vec4 o;
-uniform sampler2D uSrc; uniform vec2 uStep; uniform float uRange;
-void main() {
-  float d0 = texture(uSrc, vUV).r;
-  if (d0 <= 0.0) { o = vec4(0.0); return; }
-  float sum = 0.0, ws = 0.0;
-  for (int i = -9; i <= 9; i++) {
-    float d = texture(uSrc, vUV + uStep * float(i)).r;
-    if (d <= 0.0) continue;
-    float w = exp(-float(i * i) / 32.0) * exp(-(d - d0) * (d - d0) / (2.0 * uRange * uRange));
-    sum += d * w; ws += w;
-  }
-  o = vec4(sum / ws, 0.0, 0.0, 1.0);
-}`;
-
-// --- 4. composite: refraction, absorption, fresnel reflection, specular
-const COMP_FS = `#version 300 es
-precision highp float;
-in vec2 vUV; out vec4 o;
-uniform sampler2D uBg, uDepth, uThick;
-uniform vec2 uTexel;
-uniform vec3 uBox, uLight; uniform float uEye;
-const vec3 ABSORB = vec3(2.6, 0.65, 0.38);
-const vec3 SCATTER = vec3(0.05, 0.22, 0.28);
-vec3 viewPos(vec2 uv, float d) {
-  vec2 ndc = uv * 2.0 - 1.0;
-  return vec3(ndc.x * uBox.x * 0.5 / uEye * d, ndc.y * uBox.y * 0.5 / uEye * d, -d);
+  col *= 0.62 + 0.45 * max(dot(faceN(f), uLight), 0.0);
+  return col;
 }
-vec3 env(vec3 r) {             // what a reflection inside a white box roughly sees
-  float l = max(dot(r, uLight), 0.0);
-  return vec3(0.70, 0.78, 0.82) * (0.55 + 0.45 * l) + vec3(1.0, 0.98, 0.95) * pow(l, 400.0) * 2.5 + vec3(1.0) * pow(l, 40.0) * 0.12;
+vec3 absorb(vec3 col, float L) { vec3 tr = exp(-ABSORB * L); return col * tr + SCATTER * (1.0 - tr); }
+vec3 secondary(vec3 ro, vec3 rd, bool inW) {
+  int f; float tw = wallT(ro, rd, f);
+  float t2 = march(ro, rd, tw, inW, 1.7);
+  float wl = inW ? (t2 > 0.0 ? t2 : tw) : (t2 > 0.0 ? tw - t2 : 0.0);
+  return absorb(shadeWall(ro + rd * tw, f), wl);
 }
+float spec(vec3 r) { float s = max(dot(r, uLight), 0.0); return pow(s, 700.0) * 3.0 + pow(s, 60.0) * 0.15; }
+float fres(float ci) { return 0.02 + 0.98 * pow(1.0 - ci, 5.0); }
+
 void main() {
-  vec3 bg = texture(uBg, vUV).rgb;
-  float d = texture(uDepth, vUV).r;
-  float th = texture(uThick, vUV).r;
-  vec3 col = bg;
-  if (d > 0.0) {
-    vec3 p = viewPos(vUV, d);
-    float dr = texture(uDepth, vUV + vec2(uTexel.x, 0.0)).r, dl = texture(uDepth, vUV - vec2(uTexel.x, 0.0)).r;
-    float du = texture(uDepth, vUV + vec2(0.0, uTexel.y)).r, dd = texture(uDepth, vUV - vec2(0.0, uTexel.y)).r;
-    vec3 ddx = (dr > 0.0 && (abs(dr - d) < abs(dl - d) || dl <= 0.0)) ? viewPos(vUV + vec2(uTexel.x, 0.0), dr) - p : p - viewPos(vUV - vec2(uTexel.x, 0.0), dl > 0.0 ? dl : d);
-    vec3 ddy = (du > 0.0 && (abs(du - d) < abs(dd - d) || dd <= 0.0)) ? viewPos(vUV + vec2(0.0, uTexel.y), du) - p : p - viewPos(vUV - vec2(0.0, uTexel.y), dd > 0.0 ? dd : d);
-    vec3 N = normalize(cross(ddx, ddy));
-    if (N.z < 0.0) N = -N;
-    vec3 V = normalize(p);
-    float ci = max(dot(-V, N), 0.0);
-    float fr = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
-    float t = min(th, 0.6);
-    vec2 ruv = clamp(vUV + N.xy * (0.02 + 0.10 * t), 0.0, 1.0);
-    vec3 tr = exp(-ABSORB * t);
-    vec3 water = texture(uBg, ruv).rgb * tr + SCATTER * (1.0 - tr);
-    vec3 R = reflect(V, N);
-    col = mix(water, env(R), fr);
-    col += vec3(1.0, 0.98, 0.94) * pow(max(dot(R, uLight), 0.0), 700.0) * 2.5;
-    col = mix(bg, col, smoothstep(0.0, 0.012, th));
+  vec3 S = vec3((vUV.x - 0.5) * uBox.x, (vUV.y - 0.5) * uBox.y, 0.0);
+  vec3 d = normalize(S - vec3(0.0, 0.0, uEye));
+  int f; float tw = wallT(S, d, f);
+  bool inside = fld(S + d * 1e-3) > uIso;
+  float t = march(S, d, tw, inside, 0.8);
+  vec3 col;
+  if (t < 0.0) {
+    col = shadeWall(S + d * tw, f);
+    if (inside) col = absorb(col, tw);
+  } else {
+    vec3 p = S + d * t;
+    vec3 N = nrm(p);
+    if (!inside) {                                          // air -> water
+      if (dot(N, d) > 0.0) N = -N;
+      float fr = fres(max(dot(-d, N), 0.0));
+      vec3 rr = reflect(d, N), tt = refract(d, N, 1.0 / IOR);
+      col = mix(secondary(p + tt * 2e-3, tt, true), secondary(p + rr * 2e-3, rr, false), fr);
+      col += vec3(1.0, 0.98, 0.94) * spec(rr);
+    } else {                                                // water -> air, seen from below
+      vec3 N2 = -N; if (dot(N2, d) > 0.0) N2 = -N2;
+      vec3 tt = refract(d, N2, IOR), rr = reflect(d, N2);
+      if (dot(tt, tt) < 1e-6) col = secondary(p + rr * 2e-3, rr, true);
+      else col = mix(secondary(p + tt * 2e-3, tt, false), secondary(p + rr * 2e-3, rr, true), fres(max(dot(-d, N2), 0.0)));
+      col = absorb(col, t);
+    }
   }
+  // where the water touches the screen glass
+  float fs = fld(vec3(S.xy, -0.004)) - uIso;
+  col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.05) * 0.18;
   col += vec3(1.0) * 0.03 * smoothstep(0.2, 1.0, vUV.y + (1.0 - vUV.x) * 0.3);   // screen glass sheen
   o = vec4(pow(col, vec3(1.0 / 1.08)), 1.0);
 }`;
 
-let progs;
+function compile(type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+let prog, U = {};
 try {
-  progs = {
-    bg: program(QUAD_VS, BG_FS), depth: program(PART_VS, DEPTH_FS), thick: program(PART_VS, THICK_FS),
-    blur: program(QUAD_VS, BLUR_FS), comp: program(QUAD_VS, COMP_FS),
-  };
+  prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  for (let i = 0, k = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < k; i++) {
+    const nm = gl.getActiveUniform(prog, i).name; U[nm] = gl.getUniformLocation(prog, nm);
+  }
 } catch (err) { fail('그래픽 초기화에 실패했어요: ' + err.message); return; }
-const quadVAO = gl.createVertexArray();
-
-// particle buffer (both particle programs bind aPos to location 0)
-for (const pr of [progs.depth, progs.thick]) { gl.bindAttribLocation(pr.p, 0, 'aPos'); gl.linkProgram(pr.p); }
-for (const pr of [progs.depth, progs.thick]) {
-  for (let i = 0, k = gl.getProgramParameter(pr.p, gl.ACTIVE_UNIFORMS); i < k; i++) {
-    const nm = gl.getActiveUniform(pr.p, i).name; pr.U[nm] = gl.getUniformLocation(pr.p, nm);
+const vao = gl.createVertexArray();
+const fieldTex = gl.createTexture();
+let fieldDims = [0, 0, 0];
+function uploadField(fd, dims) {
+  gl.bindTexture(gl.TEXTURE_3D, fieldTex);
+  if (dims[0] !== fieldDims[0] || dims[1] !== fieldDims[1] || dims[2] !== fieldDims[2]) {
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R16F, dims[0], dims[1], dims[2], 0, gl.RED, gl.FLOAT, fd);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+    fieldDims = dims.slice();
+  } else {
+    gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, dims[0], dims[1], dims[2], gl.RED, gl.FLOAT, fd);
   }
-}
-const partVAO = gl.createVertexArray(), partBuf = gl.createBuffer();
-gl.bindVertexArray(partVAO);
-gl.bindBuffer(gl.ARRAY_BUFFER, partBuf);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-gl.bindVertexArray(null);
-
-// render targets
-function target(w, h, internal, format, type, filter, withDepth) {
-  const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, null);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const fb = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  if (withDepth) {
-    const rb = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
-  }
-  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return { tex, fb, w, h, ok };
-}
-let T = null;
-const DFMT = hasF32 ? gl.R32F : gl.R16F, DTYPE = hasF32 ? gl.FLOAT : gl.HALF_FLOAT;   // depth needs precision for smooth normals
-function makeTargets() {
-  const cw = canvas.width, ch = canvas.height, fw = Math.max(2, cw >> 1), fh = Math.max(2, ch >> 1);
-  T = {
-    bg: target(cw, ch, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR, false),
-    depth: target(fw, fh, DFMT, gl.RED, DTYPE, gl.NEAREST, true),
-    blurA: target(fw, fh, DFMT, gl.RED, DTYPE, gl.NEAREST, false),
-    blurB: target(fw, fh, DFMT, gl.RED, DTYPE, gl.NEAREST, false),
-    thick: target(fw, fh, gl.R16F, gl.RED, gl.HALF_FLOAT, gl.LINEAR, false),
-    thickB: target(fw, fh, gl.R16F, gl.RED, gl.HALF_FLOAT, gl.LINEAR, false),
-    fw, fh,
-  };
-  if (!T.depth.ok || !T.thick.ok) fail('이 기기에서 유체 렌더 타깃을 만들 수 없어요.');
 }
 
 // ---------------- sensors ----------------
@@ -556,18 +539,21 @@ function upNow() {
 }
 
 // ---------------- fluid worker ----------------
+const QUALITY = { 24: { scale: 0.75 }, 30: { scale: 1.0 }, 38: { scale: 1.0 } };
 let worker = null, workerBusy = false, np = 0, simMs = 0, cellH = 1 / 30;
-let latest = null;
+let latest = null, haveField = false;
 function startWorker() {
   if (worker) worker.terminate();
   const blob = new Blob([$('flip-worker').textContent], { type: 'text/javascript' });
   worker = new Worker(URL.createObjectURL(blob));
-  workerBusy = true;
-  latest = null;
+  workerBusy = true; latest = null; haveField = false;
   worker.onmessage = e => {
     const m = e.data;
     if (m.type === 'ready') { np = m.np; workerBusy = false; }
-    else if (m.type === 'pos') { latest = m.pos; simMs = m.ms; workerBusy = false; }
+    else if (m.type === 'pos') {
+      latest = m.pos; simMs = m.ms; workerBusy = false;
+      uploadField(m.field, m.dims); haveField = true;
+    }
   };
   worker.onerror = err => fail('유체 계산을 시작하지 못했어요: ' + err.message);
   cellH = 1 / +$('quality').value;
@@ -591,7 +577,6 @@ addEventListener('pointermove', e => {
 });
 addEventListener('pointerup', e => {
   if (drag && !moved && latest && worker) {
-    // find the first particle along the view ray and poke there
     const S = [(e.clientX / innerWidth - 0.5) * W, (0.5 - e.clientY / innerHeight) * H, 0];
     const d = norm([S[0], S[1], -EYE]);
     let best = null, bestT = 1e9;
@@ -647,90 +632,35 @@ $('start').onclick = async () => {
   }, 1500);
 };
 
-// ---------------- sizing / projection ----------------
-let Pm = new Float32Array(16);
+// ---------------- sizing ----------------
 function resize() {
-  const dpr = Math.min(devicePixelRatio || 1, 1.5);
+  const q = QUALITY[$('quality').value] || QUALITY[30];
+  const dpr = Math.min(devicePixelRatio || 1, $('quality').value === '38' ? 2 : 1.5) * q.scale;
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   W = innerWidth / innerHeight * H;
   D = +$('depth').value * W;
   EYE = 1.35 * H;
-  const n = 0.05, fa = EYE + D + 2;
-  Pm = new Float32Array([2 * EYE / W, 0, 0, 0, 0, 2 * EYE / H, 0, 0, 0, 0, (fa + n) / (n - fa), -1, 0, 0, 2 * fa * n / (n - fa), 0]);
-  makeTargets();
   startWorker();
 }
 addEventListener('resize', () => { clearTimeout(window._rz); window._rz = setTimeout(resize, 200); });
 resize();
 
 // ---------------- render ----------------
-function fullscreen(prog) { gl.useProgram(prog.p); gl.bindVertexArray(quadVAO); }
-function bindTex(unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
-
-let uploaded = null;
 function draw(up) {
   const g = len(up) || 1;
   const L = norm([up[0] / g * 0.9 + 0.25, up[1] / g * 0.9 + 0.2, up[2] / g * 0.9 + 0.35]);
-  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-
-  // background box
-  gl.bindFramebuffer(gl.FRAMEBUFFER, T.bg.fb); gl.viewport(0, 0, T.bg.w, T.bg.h);
-  fullscreen(progs.bg);
-  gl.uniform3f(progs.bg.U.uBox, W, H, D); gl.uniform3fv(progs.bg.U.uLight, L); gl.uniform1f(progs.bg.U.uEye, EYE);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-  const count = latest ? latest.length / 3 : 0;
-  if (latest && uploaded !== latest) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, partBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, latest, gl.DYNAMIC_DRAW);
-    uploaded = latest;
-  }
-  const rad = cellH * 0.62, focalPx = EYE * T.fh / H;
-
-  // depth of the nearest sphere surface
-  gl.bindFramebuffer(gl.FRAMEBUFFER, T.depth.fb); gl.viewport(0, 0, T.fw, T.fh);
-  gl.clearColor(0, 0, 0, 0); gl.clearDepth(1);
-  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  if (count) {
-    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
-    gl.useProgram(progs.depth.p);
-    gl.uniformMatrix4fv(progs.depth.U.uP, false, Pm);
-    gl.uniform1f(progs.depth.U.uEye, EYE); gl.uniform1f(progs.depth.U.uRad, rad); gl.uniform1f(progs.depth.U.uFocalPx, focalPx);
-    gl.bindVertexArray(partVAO); gl.drawArrays(gl.POINTS, 0, count);
-    gl.disable(gl.DEPTH_TEST);
-  }
-  // thickness (additive)
-  gl.bindFramebuffer(gl.FRAMEBUFFER, T.thick.fb);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  if (count) {
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    gl.useProgram(progs.thick.p);
-    gl.uniformMatrix4fv(progs.thick.U.uP, false, Pm);
-    gl.uniform1f(progs.thick.U.uEye, EYE); gl.uniform1f(progs.thick.U.uRad, rad * 1.3); gl.uniform1f(progs.thick.U.uFocalPx, focalPx);
-    gl.bindVertexArray(partVAO); gl.drawArrays(gl.POINTS, 0, count);
-    gl.disable(gl.BLEND);
-  }
-  // smoothing passes
-  const blur = (src, dst, sx, sy, range) => {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb);
-    fullscreen(progs.blur); bindTex(0, src.tex);
-    gl.uniform1i(progs.blur.U.uSrc, 0); gl.uniform2f(progs.blur.U.uStep, sx / T.fw, sy / T.fh); gl.uniform1f(progs.blur.U.uRange, range);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-  };
-  const rr = cellH * 1.2;
-  blur(T.depth, T.blurA, 1, 0, rr); blur(T.blurA, T.blurB, 0, 1, rr);
-  blur(T.blurB, T.blurA, 1.6, 0, rr); blur(T.blurA, T.blurB, 0, 1.6, rr);
-  blur(T.thick, T.thickB, 1, 0, 100); blur(T.thickB, T.thick, 0, 1, 100);
-
-  // composite
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-  fullscreen(progs.comp);
-  bindTex(0, T.bg.tex); bindTex(1, T.blurB.tex); bindTex(2, T.thick.tex);
-  const U = progs.comp.U;
-  gl.uniform1i(U.uBg, 0); gl.uniform1i(U.uDepth, 1); gl.uniform1i(U.uThick, 2);
-  gl.uniform2f(U.uTexel, 1 / T.fw, 1 / T.fh);
-  gl.uniform3f(U.uBox, W, H, D); gl.uniform3fv(U.uLight, L); gl.uniform1f(U.uEye, EYE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.useProgram(prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_3D, fieldTex);
+  gl.uniform1i(U.uF, 0);
+  gl.uniform3f(U.uBox, W, H, D);
+  gl.uniform3f(U.uVox, fieldDims[0] || 1, fieldDims[1] || 1, fieldDims[2] || 1);
+  gl.uniform3fv(U.uLight, L);
+  gl.uniform1f(U.uEye, EYE);
+  gl.uniform1f(U.uIso, haveField ? 0.5 : 1e9);
+  gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
