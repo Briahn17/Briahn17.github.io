@@ -575,7 +575,8 @@ onmessage = e => {
     const gm = Math.hypot(m.g[0], m.g[1], m.g[2]) || 1;
     const tNow = performance.now();                    // real (wall-clock) time, so slow phones settle just as quickly
     // compare with gravity when it last settled (not just the previous frame), so slow drifts also count as motion
-    if (prevG && Math.hypot(m.g[0] - prevG[0], m.g[1] - prevG[1], m.g[2] - prevG[2]) < 0.004 * gm) { if (!steadyT) steadySince = tNow; steadyT = Math.max(1e-3, (tNow - steadySince) / 1000); }
+    const tol = asleep ? 0.022 : 0.012;               // ~1.3° to wake resting water, ~0.7° counts as "held still"
+    if (prevG && Math.hypot(m.g[0] - prevG[0], m.g[1] - prevG[1], m.g[2] - prevG[2]) < tol * gm) { if (!steadyT) steadySince = tNow; steadyT = Math.max(1e-3, (tNow - steadySince) / 1000); }
     else { steadyT = 0; prevG = m.g.slice(); }
     // real water at rest is perfectly still, but a particle pile on a slanted bottom keeps creeping.
     // so: phone still for 1 s -> damp the motion; ~3 s -> the water is asleep (no computing at all)
@@ -639,7 +640,7 @@ onmessage = e => {
       }
     }
     const out = new Float32Array(P), field = new Float32Array(FR), spray = packSpray();
-    postMessage({ type: 'pos', pos: out, field, spray, dims: [rx, ry, rz], ms: performance.now() - t0 }, [out.buffer, field.buffer, spray.buffer]);
+    postMessage({ type: 'pos', pos: out, field, spray, dims: [rx, ry, rz], ms: performance.now() - t0, sm: surfMove, st: steadyT }, [out.buffer, field.buffer, spray.buffer]);
   }
 };
 </script>
@@ -890,6 +891,7 @@ function onMotion(e) {
   const ig = e.accelerationIncludingGravity;
   if (!ig || ig.x == null) return;
   sensorAlive = true;
+  diag.n++;
   const now = performance.now(), dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0.016;
   lastT = now;
   // the sensor reports in the phone's own axes; if the page has turned to landscape, turn them to the screen's axes
@@ -899,6 +901,7 @@ function onMotion(e) {
   const a1 = 1 - Math.exp(-dt / 0.04), a2 = 1 - Math.exp(-dt / 1.0);
   for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
 }
+const diag = { n: 0, hz: 0, t: 0, m: 0, mMax: 0, lock: 0, sm: 0, st: 0 };
 let demo = { roll: 0, pitch: 0.75 }, running = false, tAll = 0, stillSince = 0, gLock = null, gGlide = false, frameDt = 1 / 60;
 function upNow() {
   if (sensorAlive) {
@@ -907,6 +910,8 @@ function upNow() {
     // rest lock: real sensors never read perfectly still, so once the phone has been held still for a
     // moment, freeze gravity's direction. It only moves again on a real tilt (>1.5°) or a real shake.
     const now = performance.now();
+    diag.m += (m - diag.m) * 0.03; diag.mMax = Math.max(m, diag.mMax * 0.995);
+    diag.lock += ((stillSince && now - stillSince > 400 ? 1 : 0) - diag.lock) * 0.02;
     if (m < 0.5) { if (!stillSince) stillSince = now; } else if (m > 0.9) { stillSince = 0; gLock = null; gGlide = false; }
     if (stillSince && now - stillSince > 400) {
       const d = norm(fSlow);
@@ -942,7 +947,7 @@ function startWorker() {
     if (m.type === 'ready') { np = m.np; workerBusy = false; }
     else if (m.type === 'idle') { workerBusy = false; simIdle = true; }
     else if (m.type === 'pos') {
-      latest = m.pos; simMs = m.ms; workerBusy = false; simIdle = false;
+      latest = m.pos; simMs = m.ms; workerBusy = false; simIdle = false; diag.sm = m.sm ?? 0; diag.st = m.st ?? 0;
       uploadField(m.field, m.dims); haveField = true;
       sprayData = m.spray;
     }
@@ -1166,6 +1171,12 @@ function frame(now) {
   if ($('showhud').checked && running)
     $('hud').textContent = `입자 ${np}  물방울 ${sprayData ? sprayData.length / 5 : 0}  화면 ${fps.toFixed(0)}fps  계산 ${simIdle ? '쉬는 중' : simMs.toFixed(1) + 'ms'}  ${gLock ? '고정' : '센서'}` +
       (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
+  if ($('showhud').checked && running && sensorAlive) {
+    const now = performance.now();
+    if (now - diag.t > 1000) { diag.hz = diag.n * 1000 / (now - diag.t || 1); diag.n = 0; diag.t = now; }
+    $('hud').textContent += `\n센서 ${diag.hz.toFixed(0)}Hz  흔들림 ${diag.m.toFixed(2)} (최대 ${diag.mMax.toFixed(2)})  정지판정 ${(diag.lock * 100).toFixed(0)}%` +
+      `\n수면움직임 ${(diag.sm * 1000).toFixed(0)} (멈춤<32)  정지 ${diag.st.toFixed(1)}s  민감도 ${(+$('sens').value).toFixed(1)}  품질 ${$('quality').value}`;
+  }
   const hl = $('hline');
   hl.style.display = $('showhud').checked && running ? 'block' : 'none';
   if (hl.style.display === 'block') hl.style.transform = `rotate(${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(2)}deg)`;
