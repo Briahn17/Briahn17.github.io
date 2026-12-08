@@ -70,6 +70,13 @@
     <button id="calib">기준 재설정</button>
     <button id="reset">물 다시 채우기</button>
   </div>
+  <div id="appbox" style="display:none;border-top:1px solid #ffffff22;margin-top:14px;padding-top:6px">
+    <b>투명 모드 — 다른 앱 위에 물 띄우기</b>
+    <label>물 진하기 <input id="op" type="range" min="0.1" max="0.8" step="0.05" value="0.45"></label>
+    <label>물의 양 (투명 모드) <input id="ofill" type="range" min="0.05" max="0.5" step="0.01" value="0.2"></label>
+    <div class="row"><button id="ovon">💧 투명 모드 켜기</button><button id="ovoff">끄기</button></div>
+    <div class="note">켜면 이 앱을 닫아도 다른 앱 위에 물이 떠 있어요. 화면 터치는 그대로 아래 앱으로 가요. 끄려면 알림에서 "끄기"를 누르세요.</div>
+  </div>
   <div class="note">끊기면 품질을 "가볍게"로 낮춰 보세요. <a href="index.html" style="color:#9fe3f7">이전 입자 버전</a> · <a href="classic.html" style="color:#9fe3f7">예전 버전</a></div>
 </div>
 
@@ -94,7 +101,8 @@ const SCALE = 0.2;                    // metres per unit: the screen behaves lik
 
 // ---------------- WebGL2 ----------------
 const canvas = $('c');
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+const TRANSPARENT = /[?&]overlay=1/.test(location.search);     // the app's "float over other apps" mode
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: TRANSPARENT, premultipliedAlpha: true });
 if (!gl) { fail('이 브라우저는 WebGL2를 지원하지 않아요.'); return; }
 
 const VS = `#version 300 es
@@ -110,6 +118,7 @@ uniform sampler2D uF;                         // render field: 3D grid stored as
 uniform ivec3 uR; uniform int uRT; uniform vec2 uRA;
 uniform vec3 uBox, uVox, uLight;
 uniform float uEye, uIso;
+uniform float uTransp, uOpacity;              // transparent mode: only the water is drawn, over whatever is behind
 uniform vec3 ABSORB, SCATTER;                // water colour (absorption per unit length, in-scattered colour)
 uniform sampler2D uBg;                        // background photo, standing right behind the glass tank
 uniform vec2 uBgScale;                        // cover-fit of the photo onto the back wall
@@ -229,6 +238,22 @@ void main() {
   float fs = fld(vec3(S.xy, -0.004)) - uIso;
   col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.05) * 0.18;
   col += vec3(1.0) * 0.006 * smoothstep(0.2, 1.0, vUV.y + (1.0 - vUV.x) * 0.3);   // screen glass sheen
+  if (uTransp > 0.5) {
+    // how much water this pixel looks through, its surface glints and the waterline on the glass
+    float path = 0.0, glint = 0.0;
+    if (t >= 0.0) {
+      vec3 p = S + d * t, N = nrm(p); if (dot(N, d) > 0.0) N = -N;
+      path = inside ? t : tw - t;
+      glint = spec(reflect(d, N)) + fres(max(dot(-d, N), 0.0)) * 0.35;
+    } else if (inside) path = tw;
+    float line = exp(-abs(fs) / 0.012);
+    float a = clamp(uOpacity * (1.0 - exp(-path * 7.0)) + glint * 0.6 + line * 0.55, 0.0, 1.0);
+    if (a < 0.004) { o = vec4(0.0); return; }
+    vec3 tint = exp(-ABSORB * 0.12) * 0.75 + SCATTER * 2.0;
+    vec3 c = (tint * uOpacity * (1.0 - exp(-path * 7.0)) + vec3(0.9, 0.97, 1.0) * (glint * 0.6 + line * 0.55)) / a;
+    o = vec4(sqrt(max(c, 0.0)) * a, a);          // premultiplied alpha
+    return;
+  }
   o = vec4(sqrt(max(col, 0.0)), 1.0);              // linear -> sRGB-ish
 }`;
 
@@ -253,6 +278,8 @@ const vao = gl.createVertexArray();
 // Particles live in float textures (one texel per particle). Each step:
 //   particles -> grid (splat with additive blending) -> gravity -> pressure (Jacobi) -> grid -> particles.
 // Grids are 3D but stored as 2D "atlases": one tile per z-slice.
+const OVERLAY_OPACITY = +((/[?&]op=([0-9.]+)/.exec(location.search) || [0, '0.45'])[1]);
+const NET_RAMP = +((/ramp=([0-9.]+)/.exec(location.search) || [0, '4'])[1]);
 const SPRAY_ON = /spray=[1-9]/.test(location.search);
 const SLOPE_K = +((/slope=([0-9.]+)/.exec(location.search) || [0, '0'])[1]);
 const BLUR_ROUNDS = +((/blur=([0-9]+)/.exec(location.search) || [0, '6'])[1]);
@@ -729,7 +756,7 @@ void main() {
     gl.uniform3fv(pr.u.uLo, s.lo); gl.uniform3fv(pr.u.uInvV, s.invH.map(v => v * 2));
     gl.uniform3fv(pr.u.uCen, fr.c); gl.uniform3fv(pr.u.uE1, fr.e1); gl.uniform3fv(pr.u.uE2, fr.e2); gl.uniform3fv(pr.u.uUp, fr.up);
     gl.uniform2f(pr.u.uO, fr.o0, fr.o1); gl.uniform2f(pr.u.uCell, fr.Lx, fr.Ly); gl.uniform2i(pr.u.uDim, fr.nx, fr.ny);
-    gl.uniform1f(pr.u.uRamp, s.cell[1] * 0.5);
+    gl.uniform1f(pr.u.uRamp, s.cell[1] * 0.5 * NET_RAMP);   // a wide, linear ramp: interpolation between voxels stays exact (no terracing)
     full(pr, s.fField, s.RA.w, s.RA.h);
     gl.activeTexture(gl.TEXTURE0);
   }
@@ -957,6 +984,12 @@ saveSettings();
 
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+if (window.Android) {                          // running inside the phone app
+  $('appbox').style.display = 'block';
+  for (const k of ['op', 'ofill']) { const v = localStorage.getItem('mw_' + k); if (v) $(k).value = v; $(k).addEventListener('input', () => localStorage.setItem('mw_' + k, $(k).value)); }
+  $('ovon').onclick = () => Android.startOverlay(`overlay=1&op=${$('op').value}&fill=${$('ofill').value}&color=${$('color').value}&sens=${$('sens').value}`);
+  $('ovoff').onclick = () => Android.stopOverlay();
+}
 $('start').onclick = async () => {
   if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
     try { await DeviceMotionEvent.requestPermission(); } catch (_) {}
@@ -1153,6 +1186,7 @@ function draw(up) {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fs.field);
   gl.uniform1i(U.uBg, 1);
   gl.uniform1f(U.uHasBg, bgAspect > 0 ? 1 : 0);
+  gl.uniform1f(U.uTransp, TRANSPARENT ? 1 : 0); gl.uniform1f(U.uOpacity, OVERLAY_OPACITY);
   {                                                // cover-fit the photo, slightly zoomed so the side views stay in it
     const bA = W / H, iA = bgAspect || 1, z = 0.8;
     gl.uniform2f(U.uBgScale, (iA > bA ? bA / iA : 1) * z, (iA > bA ? 1 : iA / bA) * z);
@@ -1433,6 +1467,15 @@ function frame(now) {
   const hl = $('hline');
   hl.style.display = $('showhud').checked && running ? 'block' : 'none';
   if (hl.style.display === 'block') hl.style.transform = `rotate(${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(2)}deg)`;
+}
+if (TRANSPARENT) {                               // floating over other apps: only the water, no buttons
+  document.documentElement.style.background = document.body.style.background = 'transparent';
+  const q = new URLSearchParams(location.search);
+  $('mode').value = 'net'; $('showhud').checked = false;
+  for (const k of ['fill', 'color', 'sens']) if (q.get(k)) $(k).value = q.get(k);
+  startSim(); $('start').click();
+  const hide = () => { for (const id of ['gear', 'hud', 'hline', 'panel', 'overlay']) $(id).style.display = 'none'; };
+  hide(); setTimeout(hide, 1600);
 }
 requestAnimationFrame(frame);
 })();
