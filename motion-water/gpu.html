@@ -251,7 +251,7 @@ const vao = gl.createVertexArray();
 // Grids are 3D but stored as 2D "atlases": one tile per z-slice.
 const GPU = (() => {
   const xCBF = gl.getExtension('EXT_color_buffer_float');
-  const xFB = gl.getExtension('EXT_float_blend');
+  const xFB = /half/.test(location.search) ? null : gl.getExtension('EXT_float_blend');
   if (!xCBF) return null;
   const ACC_IF = xFB ? gl.RGBA32F : gl.RGBA16F;        // accumulation targets need blending
   const ACC_R = xFB ? gl.R32F : gl.R16F;
@@ -717,7 +717,7 @@ function upNow() {
 }
 
 // ---------------- fluid (GPU) ----------------
-const QUALITY = { 24: { scale: 0.9, sub: 2 }, 32: { scale: 0.9, sub: 2 }, 40: { scale: 0.9, sub: 2 }, 48: { scale: 0.9, sub: 2 } };
+const QUALITY = { 24: { scale: 0.8 }, 32: { scale: 0.8 }, 40: { scale: 0.8 }, 48: { scale: 0.8 } };
 let np = 0, haveField = false, pendingPoke = null;
 function startSim() {
   try {
@@ -808,7 +808,7 @@ $('start').onclick = async () => {
 function resize() {
   if (!QUALITY[$('quality').value]) $('quality').value = '32';
   const q = QUALITY[$('quality').value];
-  const dpr = Math.min(devicePixelRatio || 1, 1.5) * q.scale;
+  const dpr = Math.min(devicePixelRatio || 1, 1.25) * q.scale;
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   W = innerWidth / innerHeight * H;
@@ -901,6 +901,8 @@ function draw(up) {
 
 // ---------------- main loop ----------------
 let last = performance.now(), fps = 60, lastSend = performance.now();
+const SIM_H = 1 / 120, SIM_MAX = 6;
+let simAcc = 0, simDone = 0, simLag = 0, simPct = 100, simT = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now; tAll += dt; frameDt = dt || 1 / 60;
@@ -913,17 +915,23 @@ function frame(now) {
   const up = upNow();
   if (GPU.state) {
     const q = QUALITY[$('quality').value] || QUALITY[32];
-    const simDt = Math.min(1 / 30, dt || 1 / 60), sub = q.sub;
+    // Fixed 1/120 s steps that keep up with real time. Bigger steps squeeze the water (it looks like slime),
+    // and fewer steps than real time makes it move in slow motion. Only below ~20 fps do we fall behind.
+    simAcc += dt;
+    let n = Math.floor(simAcc / SIM_H);
+    if (n > SIM_MAX) { simLag += n - SIM_MAX; n = SIM_MAX; simAcc = 0; } else simAcc -= n * SIM_H;
+    simDone += n;
     const g = [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];
-    for (let i = 0; i < sub; i++) {
-      GPU.step(simDt / sub, g, { iters: 40, flip: 0.95, drift: 0.15, sep: true, poke: i === 0 ? pendingPoke : null });
+    for (let i = 0; i < n; i++) {
+      GPU.step(SIM_H, g, { iters: n > 3 ? 12 : 20, flip: 0.95, drift: 0.15, sep: true, poke: i === 0 ? pendingPoke : null });
+      if (i === 0) pendingPoke = null;
     }
-    pendingPoke = null;
-    GPU.buildField(); haveField = true;
+    if (n > 0 || !haveField) { GPU.buildField(); haveField = true; }
   }
+  if (now - simT > 1000) { simPct = 100 * simDone / Math.max(1, simDone + simLag); simDone = simLag = 0; simT = now; }
   draw(up);
   if ($('showhud').checked && running)
-    $('hud').textContent = `입자 ${np.toLocaleString()}  격자 ${GPU.state ? GPU.state.nx + '×' + GPU.state.ny + '×' + GPU.state.nz : '-'}  화면 ${fps.toFixed(0)}fps  ${gLock ? '고정' : '센서'}${GPU.floatBlend ? '' : '  (16bit)'}` +
+    $('hud').textContent = `입자 ${np.toLocaleString()}  격자 ${GPU.state ? GPU.state.nx + '×' + GPU.state.ny + '×' + GPU.state.nz : '-'}  화면 ${fps.toFixed(0)}fps  ${gLock ? '고정' : '센서'}${GPU.floatBlend ? '' : '  (16bit)'}  실시간 ${simPct.toFixed(0)}%` +
       (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
   if ($('showhud').checked && running && sensorAlive) {
     const now = performance.now();
