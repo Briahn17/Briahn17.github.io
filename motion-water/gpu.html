@@ -61,6 +61,7 @@
   <label>배경 <select id="bg"><option value="beach" selected>바다 사진</option><option value="lake">호수 사진</option><option value="mine">내 사진</option><option value="plain">노을 하늘</option></select></label>
   <input id="bgfile" type="file" accept="image/*" hidden>
   <div class="row"><button id="bgpick">📷 내 사진으로 배경 바꾸기</button></div>
+  <label>창문처럼 보기 (앞뒤 기울기 무시, 수면이 점선과 나란히) <input id="win" type="checkbox" checked></label>
   <label>센서 값·속도 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
@@ -787,9 +788,10 @@ const st = JSON.parse(localStorage.getItem('mwg3') || '{}');
 if (!st.v6) delete st.sens;                        // sensitivity default is now 1 (true to life)
 for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
+if (st.win != null) $('win').checked = !!st.win;
 function saveSettings() {
   localStorage.setItem('mwg3', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
-    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, v6: 1 }));
+    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win: $('win').checked, v6: 1 }));
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
 }
@@ -797,6 +799,7 @@ let rebuildTimer = 0;
 function rebuild() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(resize, 250); }
 $('sens').addEventListener('input', saveSettings);
 $('showhud').addEventListener('input', saveSettings);
+$('win').addEventListener('input', saveSettings);
 $('color').addEventListener('input', saveSettings);
 $('bg').addEventListener('change', () => {
   saveSettings();
@@ -932,6 +935,18 @@ function draw(up) {
 
 }
 
+
+// Gravity for the simulation. In "window" mode the phone is treated like an upright aquarium seen from the
+// front: only the part of gravity in the screen's plane counts (front/back tilt is ignored), so the water
+// surface always lines up with the true horizon (the dashed line), whatever angle the phone is held at.
+// Without this, a phone tilted back pours the water against the back glass and it looks piled up and slanted.
+let lastXY = [0, 1];
+function simGravity(up) {
+  if (!$('win').checked) return [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];
+  const m = Math.hypot(up[0], up[1], up[2]) || 9.81, xy = Math.hypot(up[0], up[1]);
+  if (xy > 0.15 * m) lastXY = [up[0] / xy, up[1] / xy];      // phone nearly flat: keep the last direction
+  return [-lastXY[0] * m / SCALE, -lastXY[1] * m / SCALE, 0];
+}
 // ---------------- main loop ----------------
 let last = performance.now(), fps = 60, lastSend = performance.now();
 const SIM_H = 1 / 120, SIM_MAX = 6;
@@ -954,14 +969,14 @@ function frame(now) {
     let n = Math.floor(simAcc / SIM_H);
     if (n > SIM_MAX) { simLag += n - SIM_MAX; n = SIM_MAX; simAcc = 0; } else simAcc -= n * SIM_H;
     simDone += n;
-    const g = [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];
+    const g = simGravity(up);
     for (let i = 0; i < n; i++) {
       GPU.step(SIM_H, g, { iters: n > 3 ? 12 : 20, flip: 0.95, drift: 0.15, sep: true, poke: i === 0 ? pendingPoke : null });
       if (i === 0) pendingPoke = null;
     }
     if (n > 0 || !haveField) { GPU.buildField(); haveField = true; }
   }
-  if (GPU.state && $('showhud').checked && running && now - chk.t > 1000) { chk.t = now; checkWater([-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE]); }
+  if (GPU.state && $('showhud').checked && running && now - chk.t > 1000) { chk.t = now; checkWater(simGravity(up)); }
   if (now - simT > 1000) { simPct = 100 * simDone / Math.max(1, simDone + simLag); simDone = simLag = 0; simT = now; }
   draw(up);
   if ($('showhud').checked && running)
