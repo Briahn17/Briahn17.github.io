@@ -61,7 +61,9 @@
   <label>배경 <select id="bg"><option value="beach" selected>바다 사진</option><option value="lake">호수 사진</option><option value="mine">내 사진</option><option value="plain">노을 하늘</option></select></label>
   <input id="bgfile" type="file" accept="image/*" hidden>
   <div class="row"><button id="bgpick">📷 내 사진으로 배경 바꾸기</button></div>
-  <label>창문처럼 보기 (앞뒤 기울기 무시, 수면이 점선과 나란히) <input id="win" type="checkbox" checked></label>
+  <label>창문처럼 보기 (앞뒤 기울기 무시, 수면이 점선과 나란히) <input id="win" type="checkbox"></label>
+  <label>보기 <select id="view"><option value="water" selected>물</option><option value="dots">입자 점만</option><option value="both">물 + 입자 점</option></select></label>
+  <div class="row"><button id="lattice">🔬 같은 간격으로 점 다시 놓기 (테스트)</button></div>
   <label>센서 값·속도 표시 <input id="showhud" type="checkbox"></label>
   <div class="row">
     <button id="calib">기준 재설정</button>
@@ -250,6 +252,8 @@ const vao = gl.createVertexArray();
 // Particles live in float textures (one texel per particle). Each step:
 //   particles -> grid (splat with additive blending) -> gravity -> pressure (Jacobi) -> grid -> particles.
 // Grids are 3D but stored as 2D "atlases": one tile per z-slice.
+const FLUID_MIN = (/fmin=([0-9.]+)/.exec(location.search) || [0, '0.0625'])[1];
+const THETA_MIN = (/theta=([0-9.]+)/.exec(location.search) || [0, '1.0'])[1];
 const GPU = (() => {
   const xCBF = gl.getExtension('EXT_color_buffer_float');
   const xFB = /half/.test(location.search) ? null : gl.getExtension('EXT_float_blend');
@@ -314,44 +318,61 @@ void main() {
   o = vec4(v, inCell(c) ? A.w : 0.0);
 }`;
   // divergence of each water cell (and a gentle push-out where particles have bunched up: keeps volume constant)
-  const DIV_FS = HDR + `
+  const DIV_FS = HDR.replace("precision highp int;", "precision highp int;\n#define FMIN " + FLUID_MIN + "\n") + `
 uniform sampler2D uG; uniform vec3 uInvH; uniform float uDrift, uRest; out vec4 o;
 void main() {
   ivec3 c = nodeOf(ivec2(gl_FragCoord.xy));
   if (!inCell(c)) { o = vec4(0.0); return; }
   vec4 a = texelFetch(uG, atl(c), 0);
-  if (a.w < 0.5) { o = vec4(0.0); return; }
+  float rho = a.w / uRest;                       // smoothed particle density, 1 = full cell
+  if (rho < FMIN) { o = vec4(0.0, 0.0, rho, 0.0); return; }
   float d = (texelFetch(uG, atl(c + ivec3(1, 0, 0)), 0).x - a.x) * uInvH.x + (texelFetch(uG, atl(c + ivec3(0, 1, 0)), 0).y - a.y) * uInvH.y
            + (texelFetch(uG, atl(c + ivec3(0, 0, 1)), 0).z - a.z) * uInvH.z;
-  d -= uDrift * clamp(a.w / uRest - 1.0, 0.0, 1.0);
-  o = vec4(d, 1.0, 0.0, 0.0);
+  d -= uDrift * clamp(rho - 1.0, 0.0, 1.0);
+  o = vec4(d, 1.0, rho, 0.0);
 }`;
-  const JAC_FS = HDR + `
-uniform sampler2D uP, uD; uniform vec3 uInvH; out vec4 o;
+  const JAC_FS = HDR.replace("precision highp int;", "precision highp int;\n#define TMIN " + THETA_MIN + "\n") + `
+uniform sampler2D uP, uD; uniform vec3 uInvH; uniform int uParity; uniform float uOmega; out vec4 o;
+// red-black Gauss-Seidel with over-relaxation: each pass updates half the cells (a checkerboard),
+// which converges far faster than plain Jacobi for the same number of passes
 void main() {
   ivec3 c = nodeOf(ivec2(gl_FragCoord.xy));
   if (!inCell(c)) { o = vec4(0.0); return; }
-  vec2 D = texelFetch(uD, atl(c), 0).xy;
+  vec3 D = texelFetch(uD, atl(c), 0).xyz;
   if (D.y < 0.5) { o = vec4(0.0); return; }
+  float old = texelFetch(uP, atl(c), 0).x;
+  if (((c.x + c.y + c.z) & 1) != uParity) { o = vec4(old, 0.0, 0.0, 0.0); return; }
   float s = 0.0, n = 0.0;
   ivec3 e[6] = ivec3[6](ivec3(1,0,0), ivec3(-1,0,0), ivec3(0,1,0), ivec3(0,-1,0), ivec3(0,0,1), ivec3(0,0,-1));
   vec3 w2 = uInvH * uInvH;
-  for (int i = 0; i < 6; i++) { ivec3 q = c + e[i]; if (inCell(q)) { float w = w2[i / 2]; s += w * texelFetch(uP, atl(q), 0).x; n += w; } }
-  o = vec4((s - D.x) / max(n, 1e-9), 0.0, 0.0, 0.0);
+  for (int i = 0; i < 6; i++) { ivec3 q = c + e[i]; if (!inCell(q)) continue; float w = w2[i / 2];
+    vec3 Q = texelFetch(uD, atl(q), 0).xyz;
+    if (Q.y > 0.5) { s += w * texelFetch(uP, atl(q), 0).x; n += w; }
+    else n += w / clamp((D.z - 0.5) / max(D.z - Q.z, 1e-4), TMIN, 1.0);   // air: p = 0 at the real surface, theta cells away
+  }
+  o = vec4(mix(old, (s - D.x) / max(n, 1e-9), uOmega), 0.0, 0.0, 0.0);
 }`;
-  const PROJ_FS = HDR + `
+  const PROJ_FS = HDR.replace("precision highp int;", "precision highp int;\n#define TMIN " + THETA_MIN + "\n") + `
 uniform sampler2D uG, uP, uD; uniform vec3 uInvH; out vec4 o;
 float pc(ivec3 c) { return inCell(c) ? texelFetch(uP, atl(c), 0).x : 0.0; }
 float fl(ivec3 c) { return inCell(c) ? texelFetch(uD, atl(c), 0).y : 0.0; }
+float rh(ivec3 c) { return inCell(c) ? texelFetch(uD, atl(c), 0).z : 0.0; }
+// pressure-gradient scale across a face: 1 inside the water, 1/theta where it meets air (ghost fluid)
+float gs(ivec3 a, ivec3 b) {
+  float fa = fl(a), fb = fl(b);
+  if (fa > 0.5 && fb > 0.5) return 1.0;
+  float ri = fa > 0.5 ? rh(a) : rh(b), ro = fa > 0.5 ? rh(b) : rh(a);
+  return 1.0 / clamp((ri - 0.5) / max(ri - ro, 1e-4), TMIN, 1.0);
+}
 void main() {
   ivec2 f = ivec2(gl_FragCoord.xy); ivec3 c = nodeOf(f);
   if (c.z > uC.z) { o = vec4(0.0); return; }
   vec3 v = texelFetch(uG, f, 0).xyz;
   float fc = fl(c);
   ivec3 m;
-  m = c - ivec3(1, 0, 0); if (c.x > 0 && c.x < uC.x && c.y < uC.y && c.z < uC.z && fc + fl(m) > 0.0) v.x -= (pc(c) - pc(m)) * uInvH.x;
-  m = c - ivec3(0, 1, 0); if (c.y > 0 && c.y < uC.y && c.x < uC.x && c.z < uC.z && fc + fl(m) > 0.0) v.y -= (pc(c) - pc(m)) * uInvH.y;
-  m = c - ivec3(0, 0, 1); if (c.z > 0 && c.z < uC.z && c.x < uC.x && c.y < uC.y && fc + fl(m) > 0.0) v.z -= (pc(c) - pc(m)) * uInvH.z;
+  m = c - ivec3(1, 0, 0); if (c.x > 0 && c.x < uC.x && c.y < uC.y && c.z < uC.z && fc + fl(m) > 0.0) v.x -= (pc(c) - pc(m)) * uInvH.x * gs(c, m);
+  m = c - ivec3(0, 1, 0); if (c.y > 0 && c.y < uC.y && c.x < uC.x && c.z < uC.z && fc + fl(m) > 0.0) v.y -= (pc(c) - pc(m)) * uInvH.y * gs(c, m);
+  m = c - ivec3(0, 0, 1); if (c.z > 0 && c.z < uC.z && c.x < uC.x && c.y < uC.y && fc + fl(m) > 0.0) v.z -= (pc(c) - pc(m)) * uInvH.z * gs(c, m);
   o = vec4(v, fc);
 }`;
   // grid -> particles (FLIP blend), move them, keep them in the box; a tap pushes the water along the finger's ray
@@ -517,11 +538,11 @@ void main() {
     const cell = [o.W / nx, o.H / ny, o.D / nz];
     const A = atlasOf(nx + 1, ny + 1, nz + 1);
     // particles: 2x2x2 per cell on a jittered lattice, keep the lowest `fill` fraction along gravity
-    const pts = [], sp = 0.5;
+    const pts = [], sp = 0.5, jit = o.jitter ?? 0.6;
     for (let k = 0; k < nz * 2; k++) for (let j = 0; j < ny * 2; j++) for (let i = 0; i < nx * 2; i++)
-      pts.push(lo[0] + (i + 0.5 + (Math.random() - 0.5) * 0.6) * sp * cell[0],
-               lo[1] + (j + 0.5 + (Math.random() - 0.5) * 0.6) * sp * cell[1],
-               lo[2] + (k + 0.5 + (Math.random() - 0.5) * 0.6) * sp * cell[2]);
+      pts.push(lo[0] + (i + 0.5 + (Math.random() - 0.5) * jit) * sp * cell[0],
+               lo[1] + (j + 0.5 + (Math.random() - 0.5) * jit) * sp * cell[1],
+               lo[2] + (k + 0.5 + (Math.random() - 0.5) * jit) * sp * cell[2]);
     const m = pts.length / 3, up = o.up, key = new Float32Array(m), ord = new Uint32Array(m);
     for (let i = 0; i < m; i++) { ord[i] = i; key[i] = pts[i * 3] * up[0] + pts[i * 3 + 1] * up[1] + pts[i * 3 + 2] * up[2]; }
     ord.sort((a, b) => key[a] - key[b]);
@@ -590,10 +611,12 @@ void main() {
     bindT(pr, 'uG', 0, s.G); gl.uniform3fv(pr.u.uInvH, s.invH);
     gl.uniform1f(pr.u.uDrift, opt.drift / dt); gl.uniform1f(pr.u.uRest, 8.0);
     full(pr, s.fD, s.A.w, s.A.h);
-    // 4. pressure (Jacobi, warm-started from the last step)
+    // 4. pressure (red-black SOR, warm-started from the last step)
     pr = P.jac; gl.useProgram(pr.p); grid(pr, A, C);
     bindT(pr, 'uD', 1, s.D); gl.uniform3fv(pr.u.uInvH, s.invH);
+    gl.uniform1f(pr.u.uOmega, opt.omega ?? 1.85);
     for (let i = 0; i < opt.iters; i++) {
+      gl.uniform1i(pr.u.uParity, i & 1);
       bindT(pr, 'uP', 0, s.Pp[s.pc]);
       full(pr, s.fP[1 - s.pc], s.A.w, s.A.h);
       s.pc = 1 - s.pc;
@@ -753,9 +776,10 @@ function upNow() {
 // ---------------- fluid (GPU) ----------------
 const QUALITY = { 24: { scale: 0.8 }, 32: { scale: 0.8 }, 40: { scale: 0.8 }, 48: { scale: 0.8 } };
 let np = 0, haveField = false, pendingPoke = null;
-function startSim() {
+function startSim(jitter) {
   try {
-    const st = GPU.init({ W, H, D, h: 1 / +$('quality').value, fill: +$('fill').value, up: norm(upNow()) });
+    const u0 = simGravity(upNow());
+    const st = GPU.init({ W, H, D, h: 1 / +$('quality').value, fill: +$('fill').value, up: norm([-u0[0], -u0[1], -u0[2]]), jitter });
     np = st.np; haveField = false;
   } catch (err) { fail('물 계산을 준비하지 못했어요: ' + err.message); }
 }
@@ -788,10 +812,11 @@ const st = JSON.parse(localStorage.getItem('mwg3') || '{}');
 if (!st.v6) delete st.sens;                        // sensitivity default is now 1 (true to life)
 for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
-if (st.win != null) $('win').checked = !!st.win;
+if (st.view) $('view').value = st.view;
+if (st.win2 != null) $('win').checked = !!st.win2;
 function saveSettings() {
   localStorage.setItem('mwg3', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
-    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win: $('win').checked, v6: 1 }));
+    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win2: $('win').checked, view: $('view').value, v6: 1 }));
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
 }
@@ -800,6 +825,12 @@ function rebuild() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(resiz
 $('sens').addEventListener('input', saveSettings);
 $('showhud').addEventListener('input', saveSettings);
 $('win').addEventListener('input', saveSettings);
+$('view').addEventListener('input', saveSettings);
+$('lattice').addEventListener('click', () => {      // perfect, evenly spaced lattice (no jitter), then let gravity act
+  if (!$('showhud').checked) { $('showhud').checked = true; }
+  if ($('view').value === 'water') $('view').value = 'both';
+  saveSettings(); startSim(0); $('panel').style.display = 'none';
+});
 $('color').addEventListener('input', saveSettings);
 $('bg').addEventListener('change', () => {
   saveSettings();
@@ -906,6 +937,46 @@ function pickOwnPhoto(file) {
   img.src = url;
 }
 
+
+// ---- particle dots (debug view): every particle drawn as a dot, coloured by speed ----
+const DOT_VS = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uPos, uVel; uniform int uPTW; uniform vec3 uBox; uniform float uEye, uSize;
+out float vSp; out float vZ;
+void main() {
+  ivec2 pc = ivec2(gl_VertexID % uPTW, gl_VertexID / uPTW);
+  vec3 p = texelFetch(uPos, pc, 0).xyz; vSp = length(texelFetch(uVel, pc, 0).xyz); vZ = -p.z / uBox.z;
+  float k = uEye / (uEye - p.z);                       // perspective onto the screen plane (z = 0)
+  gl_Position = vec4(p.x * k / (uBox.x * 0.5), p.y * k / (uBox.y * 0.5), 0.0, 1.0);
+  gl_PointSize = uSize * k;
+}`;
+const DOT_FS = `#version 300 es
+precision highp float;
+in float vSp; in float vZ; out vec4 o;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0; if (dot(c, c) > 1.0) discard;
+  vec3 slow = mix(vec3(1.0), vec3(0.55, 0.75, 1.0), vZ);          // still: white (front) .. light blue (back)
+  o = vec4(mix(slow, vec3(1.0, 0.2, 0.1), clamp(vSp / 0.5, 0.0, 1.0)), 0.9);   // moving: red
+}`;
+let dotProg = null, DU = {};
+try {
+  dotProg = gl.createProgram();
+  gl.attachShader(dotProg, compile(gl.VERTEX_SHADER, DOT_VS)); gl.attachShader(dotProg, compile(gl.FRAGMENT_SHADER, DOT_FS));
+  gl.linkProgram(dotProg);
+  for (const n of ['uPos', 'uVel', 'uPTW', 'uBox', 'uEye', 'uSize']) DU[n] = gl.getUniformLocation(dotProg, n);
+} catch (e) { dotProg = null; console.log('dots', e.message); }
+function drawDots() {
+  const st = GPU.state; if (!st || !dotProg) return;
+  gl.useProgram(dotProg);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, st.pos[st.cur]);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, st.vel[st.cur]);
+  gl.uniform1i(DU.uPos, 0); gl.uniform1i(DU.uVel, 1); gl.uniform1i(DU.uPTW, st.PTW);
+  gl.uniform3f(DU.uBox, W, H, D); gl.uniform1f(DU.uEye, EYE);
+  gl.uniform1f(DU.uSize, Math.max(2, st.cell[1] / 2 * 0.6 / H * canvas.height));   // dot = 60% of the particle spacing
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindVertexArray(vao); gl.drawArrays(gl.POINTS, 0, st.np);
+  gl.disable(gl.BLEND);
+}
 function draw(up) {
   const g = len(up) || 1;
   const L = norm([up[0] / g * 0.9 + 0.25, up[1] / g * 0.9 + 0.2, up[2] / g * 0.9 + 0.35]);
@@ -929,9 +1000,11 @@ function draw(up) {
   gl.uniform3i(U.uR, fs.R[0], fs.R[1], fs.R[2]); gl.uniform1i(U.uRT, fs.RA.tc); gl.uniform2f(U.uRA, fs.RA.w, fs.RA.h);
   gl.uniform3fv(U.uLight, L);
   gl.uniform1f(U.uEye, EYE);
-  gl.uniform1f(U.uIso, haveField ? 0.5 : 1e9);
+  const view = $('view').value;
+  gl.uniform1f(U.uIso, haveField && view !== 'dots' ? 0.5 : 1e9);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (view !== 'water') drawDots();
 
 }
 
@@ -971,7 +1044,7 @@ function frame(now) {
     simDone += n;
     const g = simGravity(up);
     for (let i = 0; i < n; i++) {
-      GPU.step(SIM_H, g, { iters: n > 3 ? 12 : 20, flip: 0.95, drift: 0.15, sep: true, poke: i === 0 ? pendingPoke : null });
+      GPU.step(SIM_H, g, { iters: 20, omega: 1.7, flip: 0.95, drift: 0.15, sep: true, poke: i === 0 ? pendingPoke : null });
       if (i === 0) pendingPoke = null;
     }
     if (n > 0 || !haveField) { GPU.buildField(); haveField = true; }
