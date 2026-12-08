@@ -289,7 +289,7 @@ const THETA_MIN = (/theta=([0-9.]+)/.exec(location.search) || [0, '1.0'])[1];
 const GPU = (() => {
   const xCBF = gl.getExtension('EXT_color_buffer_float');
   const xFB = /half/.test(location.search) ? null : gl.getExtension('EXT_float_blend');
-  if (!xCBF) return null;
+  // without float render targets only the net mode can run (it needs one ordinary 8-bit target)
   const ACC_IF = xFB ? gl.RGBA32F : gl.RGBA16F;        // accumulation targets need blending
   const ACC_R = xFB ? gl.R32F : gl.R16F;
 
@@ -554,9 +554,9 @@ void main() {
   function tex(w, h, ifmt, filter, data) {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
-    const fmt = { [gl.RGBA32F]: gl.RGBA, [gl.RGBA16F]: gl.RGBA, [gl.R32F]: gl.RED, [gl.R16F]: gl.RED }[ifmt];
-    const type = (ifmt === gl.RGBA16F || ifmt === gl.R16F) ? gl.HALF_FLOAT : gl.FLOAT;
-    gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type === gl.FLOAT ? gl.FLOAT : gl.HALF_FLOAT, data || null);
+    const fmt = { [gl.RGBA32F]: gl.RGBA, [gl.RGBA16F]: gl.RGBA, [gl.R32F]: gl.RED, [gl.R16F]: gl.RED, [gl.RGBA8]: gl.RGBA }[ifmt];
+    const type = ifmt === gl.RGBA8 ? gl.UNSIGNED_BYTE : (ifmt === gl.RGBA16F || ifmt === gl.R16F) ? gl.HALF_FLOAT : gl.FLOAT;
+    gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data || null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter || gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter || gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -584,6 +584,19 @@ void main() {
     const h = o.h, nx = Math.max(4, Math.round(o.W / h)), ny = Math.max(4, Math.round(o.H / h)), nz = Math.max(4, Math.round(o.D / h));
     const lo = [-o.W / 2, -o.H / 2, -o.D], hi = [o.W / 2, o.H / 2, 0];
     const cell = [o.W / nx, o.H / ny, o.D / nz];
+    if (o.netOnly) {                                   // the net mode needs only the render field
+      const R = [nx * 2, ny * 2, nz * 2], RA = atlasOf(R[0], R[1], R[2]);
+      let field = null, fField = null;
+      for (const [fmt, filt] of xCBF ? [[gl.R16F, gl.LINEAR], [gl.RGBA8, gl.LINEAR]] : [[gl.RGBA8, gl.LINEAR]]) {
+        try { field = tex(RA.w, RA.h, fmt, filt); fField = fbo(field); break; }
+        catch (e) { if (field) gl.deleteTexture(field); field = null; }
+      }
+      if (!fField) throw new Error('그래픽 버퍼를 만들 수 없어요');
+      const s = { np: 0, nx, ny, nz, R, RA, lo, hi, cell, invH: cell.map(c => 1 / c), hmin: Math.min(...cell), field, fField, netOnly: true,
+        dispose: () => { gl.deleteTexture(field); gl.deleteFramebuffer(fField); } };
+      S = s; return s;
+    }
+    if (!xCBF) throw new Error('이 기기는 입자 방식을 지원하지 않아요');
     const A = atlasOf(nx + 1, ny + 1, nz + 1);
     // particles: 2x2x2 per cell on a jittered lattice, keep the lowest `fill` fraction along gravity
     const pts = [], sp = 0.5, jit = o.jitter ?? 0.6;
@@ -806,7 +819,7 @@ void main() {
     gl.blendEquation(gl.FUNC_ADD); gl.disable(gl.BLEND);
     gl.bindVertexArray(null);
   }
-  return { init, step, buildField, fieldFromNet, splatDrops, get state() { return S; }, floatBlend: !!xFB };
+  return { init, step, buildField, fieldFromNet, splatDrops, canParticles: !!xCBF, get state() { return S; }, floatBlend: !!xFB };
 })();
 window.__mw = { GPU, gl };
 // ---- on-device self check (HUD): are particles keeping their spacing, and is the surface level? ----
@@ -909,7 +922,14 @@ let np = 0, haveField = false, pendingPoke = null;
 function startSim(jitter) {
   try {
     const u0 = simGravity(upNow());
-    const st = GPU.init({ W, H, D, h: 1 / +$('quality').value, fill: +$('fill').value, up: norm([-u0[0], -u0[1], -u0[2]]), jitter });
+    const o = { W, H, D, h: 1 / +$('quality').value, fill: +$('fill').value, up: norm([-u0[0], -u0[1], -u0[2]]), jitter, netOnly: $('mode').value === 'net' };
+    let st;
+    try { st = GPU.init(o); }
+    catch (e) {                                        // particle mode not possible here: use the net
+      if (o.netOnly) throw e;
+      $('mode').value = 'net'; o.netOnly = true; st = GPU.init(o);
+      setTimeout(() => alert('이 기기에서는 입자 방식이 안 돼서 그물 방식으로 바꿨어요.\n(' + e.message + ')'), 50);
+    }
     np = st.np; haveField = false;
     if (window.__net) { const gg = simGravity(upNow()), gm = Math.hypot(...gg) || 1;
     NET.init({ W, H, D, fill: +$('fill').value, up: [-gg[0] / gm, -gg[1] / gm, -gg[2] / gm] }); }
