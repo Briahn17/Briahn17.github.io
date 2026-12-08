@@ -253,6 +253,7 @@ const vao = gl.createVertexArray();
 // Particles live in float textures (one texel per particle). Each step:
 //   particles -> grid (splat with additive blending) -> gravity -> pressure (Jacobi) -> grid -> particles.
 // Grids are 3D but stored as 2D "atlases": one tile per z-slice.
+const SPRAY_ON = /spray=[1-9]/.test(location.search);
 const SLOPE_K = +((/slope=([0-9.]+)/.exec(location.search) || [0, '0'])[1]);
 const BLUR_ROUNDS = +((/blur=([0-9]+)/.exec(location.search) || [0, '6'])[1]);
 const FLUID_MIN = (/fmin=([0-9.]+)/.exec(location.search) || [0, '0.0625'])[1];
@@ -1203,7 +1204,7 @@ const NET = (() => {
   const MAXD = 250, DR = 0.006;
   const dp = new Float32Array(MAXD * 4), dv = new Float32Array(MAXD * 3); let nd = 0, spawned = 0, inFlight = 0;   // dp: x, y, z, radius
   const vol = r => 4 / 3 * Math.PI * r * r * r, newR = () => 0.004 + Math.random() * Math.random() * 0.007;
-  const SPRAY = +((/spray=([0-9.]+)/.exec(location.search) || [0, '1'])[1]);
+  const SPRAY = +((/spray=([0-9.]+)/.exec(location.search) || [0, '0'])[1]);
   const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const AX = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   function frameFor(n) {                        // n: box axis that points "up" out of the water
@@ -1407,7 +1408,7 @@ function frame(now) {
     if ($('mode').value === 'net') {
       const gm = Math.hypot(...g) || 1;
       NET.setUp([-g[0] / gm, -g[1] / gm, -g[2] / gm]);
-      if (pendingPoke) { const pk = pendingPoke; const tp = [pk.o[0] + pk.d[0] * D * 0.5, pk.o[1] + pk.d[1] * D * 0.5, -D * 0.5]; NET.splash(tp, 1.6); NET.poke(tp, 0.03); pendingPoke = null; }
+      if (pendingPoke) { const pk = pendingPoke; const tp = [pk.o[0] + pk.d[0] * D * 0.5, pk.o[1] + pk.d[1] * D * 0.5, -D * 0.5]; if (SPRAY_ON) NET.splash(tp, 1.6); NET.poke(tp, 0.03); pendingPoke = null; }
       for (let i = 0; i < n * 3; i++) NET.step(SIM_H / 3, g);
       if ((n > 0 || !haveField) && NET.frame) { GPU.fieldFromNet(NET.upload(), NET.frame); const dr = NET.drops(); GPU.splatDrops(dr.pos, dr.vel, dr.n); haveField = true; }
     } else
