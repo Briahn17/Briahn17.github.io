@@ -660,6 +660,39 @@ void main() {
   return { init, step, buildField, get state() { return S; }, floatBlend: !!xFB };
 })();
 window.__mw = { GPU, gl };
+// ---- on-device self check (HUD): are particles keeping their spacing, and is the surface level? ----
+const chk = { t: 0, txt: '' };
+function checkWater(g) {
+  const st = GPU.state; if (!st) return;
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, st.pos[st.cur], 0);
+  const P = new Float32Array(st.PTW * st.PTH * 4); gl.readPixels(0, 0, st.PTW, st.PTH, gl.RGBA, gl.FLOAT, P);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f);
+  const n = st.np, sp = st.cell[1] / 2, M = new Map(), key = (a, b, c) => a + ',' + b + ',' + c;
+  for (let i = 0; i < n; i++) { const k = key(Math.floor(P[i*4]/sp), Math.floor(P[i*4+1]/sp), Math.floor(P[i*4+2]/sp)); (M.get(k) || M.set(k, []).get(k)).push(i); }
+  let close = 0, nnSum = 0;
+  for (let i = 0; i < n; i++) {
+    const x = P[i*4], y = P[i*4+1], z = P[i*4+2], cx = Math.floor(x/sp), cy = Math.floor(y/sp), cz = Math.floor(z/sp); let md = 2 * sp;
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) { const L = M.get(key(cx+a, cy+b, cz+c)); if (!L) continue;
+      for (const j of L) if (j !== i) { const d = Math.hypot(P[j*4]-x, P[j*4+1]-y, P[j*4+2]-z); if (d < md) md = d; } }
+    if (md < 0.4 * sp) close++; nnSum += md;
+  }
+  // surface: heights along "up" (= -gravity), in bins across the screen-plane direction perpendicular to it
+  const gl0 = Math.hypot(g[0], g[1], g[2]) || 1, u = [-g[0]/gl0, -g[1]/gl0, -g[2]/gl0];
+  let t = [u[1], -u[0], 0]; const tl = Math.hypot(t[0], t[1]); t = tl > 0.2 ? [t[0]/tl, t[1]/tl, 0] : [1, 0, 0];
+  const B = 12, top = new Array(B).fill(-1e9); let smin = 1e9, smax = -1e9;
+  for (let i = 0; i < n; i++) { const sv = P[i*4]*t[0] + P[i*4+1]*t[1]; smin = Math.min(smin, sv); smax = Math.max(smax, sv); }
+  for (let i = 0; i < n; i++) { const sv = P[i*4]*t[0] + P[i*4+1]*t[1] + P[i*4+2]*t[2], h = P[i*4]*u[0] + P[i*4+1]*u[1] + P[i*4+2]*u[2];
+    const bi = Math.min(B-1, Math.floor((sv - smin) / (smax - smin + 1e-9) * B)); if (h > top[bi]) top[bi] = h; }
+  const xs = [], ys = []; for (let b = 1; b < B - 1; b++) if (top[b] > -1e8) { xs.push(smin + (b + 0.5) * (smax - smin) / B); ys.push(top[b]); }
+  let tilt = 0, bump = 0;
+  if (xs.length > 3) { const mx = xs.reduce((a, b) => a + b) / xs.length, my = ys.reduce((a, b) => a + b) / ys.length;
+    let sxy = 0, sxx = 0; xs.forEach((x, i) => { sxy += (x - mx) * (ys[i] - my); sxx += (x - mx) ** 2; }); const k = sxy / sxx;
+    tilt = Math.atan(k) * 180 / Math.PI; ys.forEach((y, i) => { bump = Math.max(bump, Math.abs(y - my - k * (xs[i] - mx))); }); }
+  chk.txt = `\n입자간격 평균 ${(nnSum / n / sp * 100).toFixed(0)}% (100%=정상)  너무 가까움 ${(close / n * 100).toFixed(1)}%` +
+    `\n수면 기울기 ${tilt.toFixed(1)}°  울퉁불퉁 ${(bump * SCALE * 1000).toFixed(0)}mm  (중력 기준)`;
+}
+
 if (!GPU) { fail('이 기기의 그래픽칩은 물 계산에 필요한 기능(실수 렌더링)을 지원하지 않아요.'); return; }
 
 // ---------------- sensors ----------------
@@ -928,11 +961,12 @@ function frame(now) {
     }
     if (n > 0 || !haveField) { GPU.buildField(); haveField = true; }
   }
+  if (GPU.state && $('showhud').checked && running && now - chk.t > 1000) { chk.t = now; checkWater([-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE]); }
   if (now - simT > 1000) { simPct = 100 * simDone / Math.max(1, simDone + simLag); simDone = simLag = 0; simT = now; }
   draw(up);
   if ($('showhud').checked && running)
     $('hud').textContent = `입자 ${np.toLocaleString()}  격자 ${GPU.state ? GPU.state.nx + '×' + GPU.state.ny + '×' + GPU.state.nz : '-'}  화면 ${fps.toFixed(0)}fps  ${gLock ? '고정' : '센서'}${GPU.floatBlend ? '' : '  (16bit)'}  실시간 ${simPct.toFixed(0)}%` +
-      (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
+      chk.txt + (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
   if ($('showhud').checked && running && sensorAlive) {
     const now = performance.now();
     if (now - diag.t > 1000) { diag.hz = diag.n * 1000 / (now - diag.t || 1); diag.n = 0; diag.t = now; }
