@@ -1048,6 +1048,41 @@ void main() { vec2 c = gl_PointCoord * 2.0 - 1.0; if (dot(c, c) > 1.0) discard; 
   gl.drawArrays(gl.POINTS, 0, pts.length / 3);
   gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.deleteVertexArray(va);
 }
+// spray droplets: little water spheres (lit from the same light as the water, rim darker, bright glint)
+let dropProg = null, DRU = {}, dropBuf = null;
+function drawDrops(L) {
+  const dr = NET.drops(); if (!dr.n) return;
+  if (!dropProg) {
+    const vs = `#version 300 es
+in vec4 aP; uniform vec3 uBox; uniform float uEye, uSize; out float vK;
+void main() { float k = uEye / (uEye - aP.z); vK = k; gl_Position = vec4(aP.x * k / (uBox.x * 0.5), aP.y * k / (uBox.y * 0.5), 0.0, 1.0); gl_PointSize = max(2.0, uSize * aP.w * k); }`;
+    const fs = `#version 300 es
+precision highp float; uniform vec3 uLight, uTint; in float vK; out vec4 o;
+void main() {
+  vec2 c = gl_PointCoord * 2.0 - 1.0; c.y = -c.y; float r2 = dot(c, c); if (r2 > 1.0) discard;
+  vec3 n = vec3(c, sqrt(1.0 - r2));
+  float fr = 0.04 + 0.96 * pow(1.0 - n.z, 4.0);
+  float sp = pow(max(dot(reflect(vec3(0.0, 0.0, -1.0), n), uLight), 0.0), 60.0);
+  vec3 col = mix(uTint, vec3(0.85, 0.93, 1.0), fr) + sp * 1.5;
+  o = vec4(col, 0.55 + 0.4 * fr);
+}`;
+    dropProg = gl.createProgram(); gl.attachShader(dropProg, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(dropProg, compile(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(dropProg, 0, 'aP'); gl.linkProgram(dropProg);
+    for (const n of ['uBox', 'uEye', 'uSize', 'uLight', 'uTint']) DRU[n] = gl.getUniformLocation(dropProg, n);
+    dropBuf = gl.createBuffer();
+  }
+  gl.useProgram(dropProg);
+  gl.uniform3f(DRU.uBox, W, H, D); gl.uniform1f(DRU.uEye, EYE); gl.uniform1f(DRU.uSize, 2 / H * canvas.height);
+  gl.uniform3fv(DRU.uLight, L);
+  const wc = WATER[$('color').value] || WATER.sea;
+  gl.uniform3f(DRU.uTint, Math.exp(-wc.a[0] * 0.05) * 0.6, Math.exp(-wc.a[1] * 0.05) * 0.75, Math.exp(-wc.a[2] * 0.05) * 0.85);
+  const va = gl.createVertexArray(); gl.bindVertexArray(va);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf); gl.bufferData(gl.ARRAY_BUFFER, dr.pos.subarray(0, dr.n * 4), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.drawArrays(gl.POINTS, 0, dr.n);
+  gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.deleteVertexArray(va);
+}
 function drawDots() {
   if ($('mode').value === 'net') { drawNetDots(); return; }
   const st = GPU.state; if (!st || !dotProg) return;
@@ -1088,6 +1123,7 @@ function draw(up) {
   gl.uniform1f(U.uIso, haveField && view !== 'dots' ? 0.5 : 1e9);
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if ($('mode').value === 'net') drawDrops(L);
   if (view !== 'water') drawDots();
 
 }
@@ -1118,6 +1154,12 @@ const NET = (() => {
   const L = 0.016, DCAP = 0.12, DAMP = +((/damp=([0-9.]+)/.exec(location.search) || [0, "2.5"])[1]);
   let NX = 0, NY = 0, NN = 0, d = null, qx = null, qy = null, eta = null, cap = 0;
   let fr = null, V0 = 0, box = null, tex = null, texDims = '', remaps = 0;
+  // spray: droplets thrown off where the surface shoots up fast. Each carries a little water taken from the
+  // net and gives it back where it lands (so the amount of water stays the same, and landing makes a ripple).
+  const MAXD = 600, DR = 0.006;
+  const dp = new Float32Array(MAXD * 4), dv = new Float32Array(MAXD * 3); let nd = 0, spawned = 0, inFlight = 0;   // dp: x, y, z, radius
+  const vol = r => 4 / 3 * Math.PI * r * r * r, newR = () => 0.004 + Math.random() * Math.random() * 0.007;
+  const SPRAY = +((/spray=([0-9.]+)/.exec(location.search) || [0, '1'])[1]);
   const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const AX = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
   function frameFor(n) {                        // n: box axis that points "up" out of the water
@@ -1137,7 +1179,7 @@ const NET = (() => {
   function fixVolume() {
     for (let it = 0; it < 4; it++) {
       let v = 0, n = 0; for (let i = 0; i < NN; i++) { v += Math.min(d[i], cap); if (d[i] > 0 && d[i] < cap) n++; }
-      const err = V0 / (fr.Lx * fr.Ly) - v; if (Math.abs(err) < 1e-9) return;
+      const err = (V0 - inFlight) / (fr.Lx * fr.Ly) - v; if (Math.abs(err) < 1e-9) return;
       if (n === 0) { for (let i = 0; i < NN; i++) if (d[i] > 0) n++; if (n === 0) return; }
       const dh = err / n; for (let i = 0; i < NN; i++) if (d[i] > 0) d[i] = Math.max(0, d[i] + dh);
     }
@@ -1156,7 +1198,7 @@ const NET = (() => {
   function init(o) {
     box = { lo: [-o.W / 2, -o.H / 2, -o.D], hi: [o.W / 2, o.H / 2, 0], c: [0, 0, -o.D / 2] };
     V0 = o.fill * o.W * o.H * o.D;
-    fr = frameFor(bestAxis(o.up)); alloc(fr); levelFill(fr, o.up);
+    fr = frameFor(bestAxis(o.up)); alloc(fr); levelFill(fr, o.up); nd = 0; inFlight = 0;
   }
   const surf = i => d[i] - fr.half;              // surface height along the net's normal, from the box centre
   // The phone turned so far that another face is now "down": lay a new net on that face, keeping the water where
@@ -1182,6 +1224,7 @@ const NET = (() => {
     fixVolume();
   }
   function step(dt, g) {                         // g: gravity, box units
+    if (nd) moveDrops(dt, g);
     const gn = Math.max(0.5, -dot3(g, fr.up)), g1 = dot3(g, fr.e1), g2 = dot3(g, fr.e2);
     const damp = Math.exp(-DAMP * dt), kx = dt * gn / fr.Lx, ky = dt * gn / fr.Ly;
     for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
@@ -1197,11 +1240,61 @@ const NET = (() => {
       if (out > d[i] && out > 0) { const r = d[i] / out;
         if (qx[i] > 0) qx[i] *= r; if (qy[i] > 0) qy[i] *= r; if (x > 0 && qx[i - 1] < 0) qx[i - 1] *= r; if (i >= NX && qy[i - NX] < 0) qy[i - NX] *= r; }
     }
+    const W0 = 0.7, area = fr.Lx * fr.Ly;
     for (let i = 0; i < NN; i++) {
       const x = i % NX;
-      d[i] = Math.max(0, d[i] - dt * ((qx[i] - (x > 0 ? qx[i - 1] : 0)) / fr.Lx + (qy[i] - (i >= NX ? qy[i - NX] : 0)) / fr.Ly));
+      const rise = -((qx[i] - (x > 0 ? qx[i - 1] : 0)) / fr.Lx + (qy[i] - (i >= NX ? qy[i - NX] : 0)) / fr.Ly);   // surface speed along up
+      d[i] = Math.max(0, d[i] + dt * rise);
+      // a crest shooting up faster than W0 throws droplets off its top
+      if (SPRAY > 0 && rise > W0 && d[i] > 0.01 && d[i] < cap && nd < MAXD && Math.random() < (rise - W0) * 10 * SPRAY * dt) {
+        const y = Math.floor(i / NX);
+        const hi = (x === 0 || d[i] >= d[i - 1]) && (x === NX - 1 || d[i] >= d[i + 1]) && (y === 0 || d[i] >= d[i - NX]) && (y === NY - 1 || d[i] >= d[i + NX]);
+        if (hi) {
+          const s = sOf(fr, i) + (Math.random() - 0.5) * fr.Lx, t = tOf(fr, i) + (Math.random() - 0.5) * fr.Ly, h = d[i] - fr.half + DR;
+          const dep = Math.max(0.01, d[i]), u1 = 0.5 * ((qx[i] + (x > 0 ? qx[i - 1] : qx[i]))) / dep, u2 = 0.5 * ((qy[i] + (y > 0 ? qy[i - NX] : qy[i]))) / dep;
+          const up = rise * (1.1 + Math.random() * 0.8), j1 = (Math.random() - 0.5) * rise * 0.6, j2 = (Math.random() - 0.5) * rise * 0.6;
+          const r = newR();
+          for (let k = 0; k < 3; k++) {
+            dp[nd * 4 + k] = box.c[k] + s * fr.e1[k] + t * fr.e2[k] + (h + r - DR) * fr.up[k];
+            dv[nd * 3 + k] = (u1 * 0.6 + j1) * fr.e1[k] + (u2 * 0.6 + j2) * fr.e2[k] + up * fr.up[k];
+          }
+          dp[nd * 4 + 3] = r; nd++; spawned++; inFlight += vol(r); d[i] = Math.max(0, d[i] - vol(r) / area);
+        }
+      }
     }
     fixVolume();
+  }
+  function moveDrops(dt, g) {
+    const area = fr.Lx * fr.Ly;
+    for (let n = 0; n < nd; n++) {
+      const o = n * 4, ov = n * 3, R = dp[o + 3];
+      for (let k = 0; k < 3; k++) { dv[ov + k] += g[k] * dt; dp[o + k] += dv[ov + k] * dt; }
+      for (let k = 0; k < 3; k++) {                 // the box walls: bounce softly
+        if (dp[o + k] < box.lo[k] + R) { dp[o + k] = box.lo[k] + R; if (dv[ov + k] < 0) dv[ov + k] *= -0.3; }
+        if (dp[o + k] > box.hi[k] - R) { dp[o + k] = box.hi[k] - R; if (dv[ov + k] > 0) dv[ov + k] *= -0.3; }
+      }
+      const p = [dp[o] - box.c[0], dp[o + 1] - box.c[1], dp[o + 2] - box.c[2]];
+      const x = Math.max(0, Math.min(NX - 1, Math.floor((dot3(p, fr.e1) - fr.o0) / fr.Lx))), y = Math.max(0, Math.min(NY - 1, Math.floor((dot3(p, fr.e2) - fr.o1) / fr.Ly)));
+      const i = y * NX + x, h = dot3(p, fr.up);
+      if (h - R <= Math.min(d[i], cap) - fr.half) {      // back in the water: merge, the landing makes a small dent-and-ripple
+        d[i] += vol(R) / area; inFlight -= vol(R);
+        nd--; for (let k = 0; k < 4; k++) dp[o + k] = dp[nd * 4 + k]; for (let k = 0; k < 3; k++) dv[ov + k] = dv[nd * 3 + k]; n--;
+      }
+    }
+  }
+  function drops() { return { pos: dp, n: nd }; }
+  function splash(pt, strength) {               // a tap throws a few droplets up from the touched spot
+    if (!fr) return;
+    const p = [pt[0] - box.c[0], pt[1] - box.c[1], pt[2] - box.c[2]], s0 = dot3(p, fr.e1), t0 = dot3(p, fr.e2), area = fr.Lx * fr.Ly;
+    const x = Math.max(0, Math.min(NX - 1, Math.floor((s0 - fr.o0) / fr.Lx))), y = Math.max(0, Math.min(NY - 1, Math.floor((t0 - fr.o1) / fr.Ly))), i = y * NX + x;
+    if (d[i] < 0.01) return;
+    for (let m = 0; m < 14 && nd < MAXD; m++) {
+      const a = Math.random() * Math.PI * 2, sp = strength * (0.3 + Math.random() * 0.5), up = strength * (0.8 + Math.random() * 0.8);
+      const r = newR();
+      for (let k = 0; k < 3; k++) { dp[nd * 4 + k] = box.c[k] + s0 * fr.e1[k] + t0 * fr.e2[k] + (Math.min(d[i], cap) - fr.half + r) * fr.up[k];
+        dv[nd * 3 + k] = Math.cos(a) * sp * fr.e1[k] + Math.sin(a) * sp * fr.e2[k] + up * fr.up[k]; }
+      dp[nd * 4 + 3] = r; nd++; inFlight += vol(r); d[i] = Math.max(0, d[i] - vol(r) / area);
+    }
   }
   function poke(pt, depth) {
     if (!fr) return;
@@ -1240,7 +1333,7 @@ const NET = (() => {
       out.push(box.c[0] + s * fr.e1[0] + t * fr.e2[0] + e * fr.up[0], box.c[1] + s * fr.e1[1] + t * fr.e2[1] + e * fr.up[1], box.c[2] + s * fr.e1[2] + t * fr.e2[2] + e * fr.up[2]); }
     return out;
   }
-  return { init, setUp, step, poke, upload, stats, points, get frame() { return fr; }, get remaps() { return remaps; }, get dims() { return [NX, NY]; } };
+  return { init, setUp, step, poke, splash, drops, get spawned() { return spawned; }, upload, stats, points, get frame() { return fr; }, get remaps() { return remaps; }, get dims() { return [NX, NY]; } };
 })();
 window.__net = NET;
 if (GPU.state) startSim();          // the first start ran before the net existed
@@ -1270,7 +1363,7 @@ function frame(now) {
     if ($('mode').value === 'net') {
       const gm = Math.hypot(...g) || 1;
       NET.setUp([-g[0] / gm, -g[1] / gm, -g[2] / gm]);
-      if (pendingPoke) { const pk = pendingPoke; NET.poke([pk.o[0] + pk.d[0] * D * 0.5, pk.o[1] + pk.d[1] * D * 0.5, -D * 0.5], 0.03); pendingPoke = null; }
+      if (pendingPoke) { const pk = pendingPoke; const tp = [pk.o[0] + pk.d[0] * D * 0.5, pk.o[1] + pk.d[1] * D * 0.5, -D * 0.5]; NET.splash(tp, 1.6); NET.poke(tp, 0.03); pendingPoke = null; }
       for (let i = 0; i < n * 3; i++) NET.step(SIM_H / 3, g);
       if ((n > 0 || !haveField) && NET.frame) { GPU.fieldFromNet(NET.upload(), NET.frame); haveField = true; }
     } else
