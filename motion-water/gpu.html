@@ -46,7 +46,7 @@
 <div id="overlay">
   <h1>💧 물결</h1>
   <p>휴대폰 화면 뒤에 물이 담긴 투명한 상자가 있다고 생각해 보세요.
-     물은 그래픽칩에서 수만~수십만 개의 입자로 실제 유체 방정식을 풀어 움직여요. 기울이면 흐르고, 흔들면 튀고, 눕히면 바닥에 깔려요.</p>
+     물은 그래픽칩에서 수천~수만 개의 입자로 실제 유체 방정식을 풀어 움직여요. 기울이면 흐르고, 흔들면 튀고, 눕히면 바닥에 깔려요.</p>
   <p style="font-size:13px;opacity:.65">화면을 톡 치면 그 자리를 손가락으로 찌른 것처럼 물이 밀려나요.</p>
   <button id="start">시작하기</button>
 </div>
@@ -56,7 +56,7 @@
   <label>물의 양 <input id="fill" type="range" min="0.1" max="0.6" step="0.01" value="0.35"></label>
   <label>상자 깊이 <input id="depth" type="range" min="0.25" max="1.0" step="0.05" value="0.6"></label>
   <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="1"><span id="sensv">1.0</span></label>
-  <label>품질 <select id="quality"><option value="48">가볍게 (약 4만 입자)</option><option value="64" selected>보통 (약 9만 입자)</option><option value="80">고화질 (약 18만 입자)</option></select></label>
+  <label>품질 <select id="quality"><option value="24">아주 적게 (약 5천 입자)</option><option value="32" selected>적게 (약 1만 3천 입자)</option><option value="40">보통 (약 2만 5천 입자)</option><option value="48">많이 (약 4만 입자)</option></select></label>
   <label>물 색 <select id="color"><option value="sea" selected>바다</option><option value="emerald">에메랄드</option><option value="clear">맑은 물</option></select></label>
   <label>배경 <select id="bg"><option value="beach" selected>바다 사진</option><option value="lake">호수 사진</option><option value="mine">내 사진</option><option value="plain">노을 하늘</option></select></label>
   <input id="bgfile" type="file" accept="image/*" hidden>
@@ -396,6 +396,43 @@ void main() {
   if (p.z < lo.z) { p.z = lo.z; v.z = max(v.z, 0.0); } if (p.z > hi.z) { p.z = hi.z; v.z = min(v.z, 0.0); }
   oP = vec4(p, 1.0); oV = vec4(v, 0.0);
 }`;
+  // keep particles from overlapping: put each particle into a fine bin (about one particle per bin), then every
+  // particle looks at the 27 bins around it and steps away from any neighbour closer than the normal spacing.
+  const BIN_VS = HDR + `
+uniform sampler2D uPos; uniform int uPTW; uniform vec3 uLo, uInvV; uniform vec2 uAtlas;
+flat out vec4 vP;
+void main() {
+  ivec2 pc = ivec2(gl_VertexID % uPTW, gl_VertexID / uPTW);
+  vec3 p = texelFetch(uPos, pc, 0).xyz;
+  vP = vec4(p, float(gl_VertexID));
+  ivec3 b = clamp(ivec3(floor((p - uLo) * uInvV)), ivec3(0), uC - 1);
+  gl_PointSize = 1.0;
+  gl_Position = vec4((vec2(atl(b)) + 0.5) / uAtlas * 2.0 - 1.0, 0.0, 1.0);
+}`;
+  const BIN_FS = HDR + `flat in vec4 vP; out vec4 o; void main() { o = vP; }`;
+  const SEP_FS = HDR + `
+uniform sampler2D uPos, uBin; uniform vec3 uLo, uHi, uInvV; uniform float uR0; out vec4 o;
+void main() {
+  ivec2 pc = ivec2(gl_FragCoord.xy);
+  vec4 P = texelFetch(uPos, pc, 0);
+  if (P.w < 0.5) { o = P; return; }
+  float self = float(pc.y * textureSize(uPos, 0).x + pc.x);
+  ivec3 b = clamp(ivec3(floor((P.xyz - uLo) * uInvV)), ivec3(0), uC - 1);
+  vec3 push = vec3(0.0);
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec3 c = b + ivec3(x, y, z);
+    if (!inCell(c)) continue;
+    vec4 q = texelFetch(uBin, atl(c), 0);
+    if (q.w < 0.0 || q.w == self) continue;
+    vec3 d = P.xyz - q.xyz; float l = length(d);
+    if (l < uR0 && l > 1e-7) push += d / l * (uR0 - l) * 0.5;
+  }
+  float pl = length(push);
+  if (pl > uR0 * 0.5) push *= uR0 * 0.5 / pl;
+  vec3 lo = uLo + 0.01 * uR0, hi = uHi - 0.01 * uR0;
+  o = vec4(clamp(P.xyz + push, lo, hi), 1.0);
+}`;
+  const COPY_FS = HDR + `uniform sampler2D uS; out vec4 o; void main() { o = texelFetch(uS, ivec2(gl_FragCoord.xy), 0); }`;
   // render field: particles splatted with a smooth kernel on a finer grid (voxel = half a cell), then blurred
   const SPL_VS = HDR + `
 uniform sampler2D uPos; uniform int uPTW; uniform vec3 uLo, uInvV; uniform vec2 uAtlas;
@@ -442,7 +479,7 @@ void main() {
   }
   const P = {
     p2g: mkProg(P2G_VS, P2G_FS), norm: mkProg(FSQ, NORM_FS), div: mkProg(FSQ, DIV_FS), jac: mkProg(FSQ, JAC_FS),
-    proj: mkProg(FSQ, PROJ_FS), g2p: mkProg(FSQ, G2P_FS), spl: mkProg(SPL_VS, SPL_FS), blur: mkProg(FSQ, BLUR_FS),
+    proj: mkProg(FSQ, PROJ_FS), g2p: mkProg(FSQ, G2P_FS), bin: mkProg(BIN_VS, BIN_FS), sep: mkProg(FSQ, SEP_FS), copy: mkProg(FSQ, COPY_FS), spl: mkProg(SPL_VS, SPL_FS), blur: mkProg(FSQ, BLUR_FS),
   };
   function tex(w, h, ifmt, filter, data) {
     const t = gl.createTexture();
@@ -499,18 +536,20 @@ void main() {
       accA: tex(A.w, A.h, ACC_IF), accB: tex(A.w, A.h, ACC_IF),
       G: tex(A.w, A.h, gl.RGBA32F), GN: tex(A.w, A.h, gl.RGBA32F), D: tex(A.w, A.h, gl.RGBA32F),
       Pp: [tex(A.w, A.h, gl.R32F), tex(A.w, A.h, gl.R32F)],
+      bin: tex(RA.w, RA.h, gl.RGBA32F), posT: tex(PTW, PTH, gl.RGBA32F),
       fa: tex(RA.w, RA.h, ACC_R), fb: tex(RA.w, RA.h, gl.R16F), field: tex(RA.w, RA.h, gl.R16F, gl.LINEAR),
       cur: 0, pc: 0,
     };
     s.fParts = [fbo(s.pos[0], s.vel[0]), fbo(s.pos[1], s.vel[1])];
     s.fAcc = fbo(s.accA, s.accB); s.fG = fbo(s.G); s.fGN = fbo(s.GN); s.fD = fbo(s.D);
     s.fP = [fbo(s.Pp[0]), fbo(s.Pp[1])];
+    s.fBin = fbo(s.bin); s.fPosT = fbo(s.posT); s.fPos = [fbo(s.pos[0]), fbo(s.pos[1])];
     s.fFa = fbo(s.fa); s.fFb = fbo(s.fb); s.fField = fbo(s.field);
     for (const f of [s.fP[0], s.fP[1]]) { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
     s.dispose = () => {
       for (const k of ['pos', 'vel', 'Pp']) s[k].forEach(t => gl.deleteTexture(t));
-      for (const k of ['accA', 'accB', 'G', 'GN', 'D', 'fa', 'fb', 'field']) gl.deleteTexture(s[k]);
-      for (const f of [...s.fParts, ...s.fP, s.fAcc, s.fG, s.fGN, s.fD, s.fFa, s.fFb, s.fField]) gl.deleteFramebuffer(f);
+      for (const k of ['accA', 'accB', 'G', 'GN', 'D', 'fa', 'fb', 'field', 'bin', 'posT']) gl.deleteTexture(s[k]);
+      for (const f of [...s.fParts, ...s.fP, ...s.fPos, s.fBin, s.fPosT, s.fAcc, s.fG, s.fGN, s.fD, s.fFa, s.fFb, s.fField]) gl.deleteFramebuffer(f);
     };
     S = s;
     return s;
@@ -574,6 +613,27 @@ void main() {
     gl.uniform3fv(pr.u.uPokeO, pk ? pk.o : [0, 0, 0]); gl.uniform3fv(pr.u.uPokeD, pk ? pk.d : [0, 0, 1]);
     full(pr, s.fParts[pOut], s.PTW, s.PTH);
     s.cur = pOut;
+    if (opt.sep) separate(s);
+  }
+
+  function separate(s) {
+    const A = { nx1: s.R[0], ny1: s.R[1], nz1: s.R[2], tc: s.RA.tc }, inv = s.invH.map(v => v * 2);
+    // 1. bins: each holds (position, id) of one particle that landed in it
+    gl.bindFramebuffer(gl.FRAMEBUFFER, s.fBin); gl.viewport(0, 0, s.RA.w, s.RA.h);
+    gl.clearColor(0, 0, 0, -1); gl.clear(gl.COLOR_BUFFER_BIT); gl.clearColor(0, 0, 0, 0);
+    let pr = P.bin; gl.useProgram(pr.p); grid(pr, A, s.R);
+    bindT(pr, 'uPos', 0, s.pos[s.cur]);
+    gl.uniform1i(pr.u.uPTW, s.PTW); gl.uniform3fv(pr.u.uLo, s.lo); gl.uniform3fv(pr.u.uInvV, inv); gl.uniform2f(pr.u.uAtlas, s.RA.w, s.RA.h);
+    gl.drawArrays(gl.POINTS, 0, s.np);
+    // 2. step away from neighbours that are too close, 3. copy back
+    pr = P.sep; gl.useProgram(pr.p); grid(pr, A, s.R);
+    bindT(pr, 'uPos', 0, s.pos[s.cur]); bindT(pr, 'uBin', 1, s.bin);
+    gl.uniform3fv(pr.u.uLo, s.lo); gl.uniform3fv(pr.u.uHi, s.hi); gl.uniform3fv(pr.u.uInvV, inv);
+    gl.uniform1f(pr.u.uR0, 0.9 * s.hmin / 2);
+    full(pr, s.fPosT, s.PTW, s.PTH);
+    pr = P.copy; gl.useProgram(pr.p);
+    bindT(pr, 'uS', 0, s.posT);
+    full(pr, s.fPos[s.cur], s.PTW, s.PTH);
   }
 
   function buildField() {
@@ -657,7 +717,7 @@ function upNow() {
 }
 
 // ---------------- fluid (GPU) ----------------
-const QUALITY = { 48: { scale: 0.75, sub: 2 }, 64: { scale: 0.9, sub: 2 }, 80: { scale: 1.0, sub: 3 } };
+const QUALITY = { 24: { scale: 0.9, sub: 2 }, 32: { scale: 0.9, sub: 2 }, 40: { scale: 0.9, sub: 2 }, 48: { scale: 0.9, sub: 2 } };
 let np = 0, haveField = false, pendingPoke = null;
 function startSim() {
   try {
@@ -690,12 +750,12 @@ addEventListener('pointerup', e => {
 });
 
 // ---------------- UI ----------------
-const st = JSON.parse(localStorage.getItem('mwg1') || '{}');
+const st = JSON.parse(localStorage.getItem('mwg3') || '{}');
 if (!st.v6) delete st.sens;                        // sensitivity default is now 1 (true to life)
 for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
 function saveSettings() {
-  localStorage.setItem('mwg1', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
+  localStorage.setItem('mwg3', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
     quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, v6: 1 }));
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
@@ -746,7 +806,7 @@ $('start').onclick = async () => {
 
 // ---------------- sizing ----------------
 function resize() {
-  if (!QUALITY[$('quality').value]) $('quality').value = '64';
+  if (!QUALITY[$('quality').value]) $('quality').value = '32';
   const q = QUALITY[$('quality').value];
   const dpr = Math.min(devicePixelRatio || 1, 1.5) * q.scale;
   canvas.width = Math.round(innerWidth * dpr);
@@ -852,11 +912,11 @@ function frame(now) {
   }
   const up = upNow();
   if (GPU.state) {
-    const q = QUALITY[$('quality').value] || QUALITY[64];
+    const q = QUALITY[$('quality').value] || QUALITY[32];
     const simDt = Math.min(1 / 30, dt || 1 / 60), sub = q.sub;
     const g = [-up[0] / SCALE, -up[1] / SCALE, -up[2] / SCALE];
     for (let i = 0; i < sub; i++) {
-      GPU.step(simDt / sub, g, { iters: 40, flip: 0.95, drift: 0.15, poke: i === 0 ? pendingPoke : null });
+      GPU.step(simDt / sub, g, { iters: 40, flip: 0.95, drift: 0.15, sep: true, poke: i === 0 ? pendingPoke : null });
     }
     pendingPoke = null;
     GPU.buildField(); haveField = true;
