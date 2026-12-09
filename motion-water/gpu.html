@@ -34,10 +34,11 @@
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
     font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
-#vestc { position: fixed; left: max(10px, env(safe-area-inset-left)); bottom: max(10px, env(safe-area-inset-bottom));
-  width: 150px; height: 178px; inset: auto auto max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  background: rgba(6, 14, 18, .58); border-radius: 16px; display: none; z-index: 3; }
-#vestc.big { width: 260px; height: 300px; }
+#vestc { position: fixed; inset: 0; width: 100%; height: 100%; background: #0a1317; display: none; z-index: 6; }
+#ear { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(70px, calc(env(safe-area-inset-top) + 70px));
+  width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35); font-size: 22px; display: none; }
+#vclose { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
+  width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(255,255,255,.12); color: #fff; font-size: 20px; display: none; z-index: 7; }
 #hline { position: fixed; left: -50%; width: 200%; top: 50%; height: 0; border-top: 2px dashed rgba(255,255,255,.85);
   pointer-events: none; display: none; z-index: 4; box-shadow: 0 0 2px rgba(0,0,0,.6); }
 </style>
@@ -47,6 +48,8 @@
 <div id="hud"></div>
 <div id="hline"></div>
 <canvas id="vestc" aria-label="전정기관"></canvas>
+<button id="ear" aria-label="전정기관 보기">👂</button>
+<button id="vclose" aria-label="닫기">✕</button>
 
 <div id="overlay">
   <h1>💧 물결</h1>
@@ -70,7 +73,7 @@
   <div class="row"><button id="bgpick">📷 내 사진으로 배경 바꾸기</button></div>
   <label>🦆 오리 띄우기 <input id="duck" type="checkbox" checked></label>
   <label>➡️ 가속도 화살표 (길이 = 세기) <input id="arrow" type="checkbox" checked></label>
-  <label>👂 전정기관 위젯 <input id="vest" type="checkbox" checked></label>
+  <div class="row"><button id="vestbtn">👂 전정기관 화면 보기</button></div>
   <label>창문처럼 보기 (앞뒤 기울기 무시, 수면이 점선과 나란히) <input id="win" type="checkbox"></label>
   <label>보기 <select id="view"><option value="water" selected>물</option><option value="dots">입자 점만</option><option value="both">물 + 입자 점</option></select></label>
   <div class="row"><button id="lattice">🔬 같은 간격으로 점 다시 놓기 (테스트)</button></div>
@@ -189,25 +192,26 @@ float sdCone(vec3 p, vec3 a, vec3 b, float ra) {  // capped cone: base centre a 
 }
 float arrowSD(vec3 p) {
   float L = length(uAcc.xyz); vec3 u = uAcc.xyz / max(L, 1e-5);
-  float hl = min(0.07, L * 0.45), r = 0.011;
+  float hl = min(0.045, L * 0.4), r = 0.0055;
+  float dot0 = length(p - uAO) - 0.011;                                 // the dot it shoots out of
+  if (L < 0.004) return dot0;
   vec3 b = uAO + u * (L - hl);
-  float d = min(sdCap(p, uAO, b, r), sdCone(p, b, uAO + u * L, r * 2.7));
-  return min(d, length(p - uAO) - r * 1.9);                             // a ball marks where it starts
+  return min(dot0, min(sdCap(p, uAO, b, r), sdCone(p, b, uAO + u * L, r * 3.2)));
 }
 vec4 arrow(vec3 ro, vec3 rd) {
   if (uAcc.w <= 0.0) return vec4(0.0);
   float L = length(uAcc.xyz); vec3 c = uAO + uAcc.xyz * 0.5;
-  vec3 oc = ro - c; float R = L * 0.5 + 0.04, b = dot(oc, rd), h = b * b - dot(oc, oc) + R * R;
+  vec3 oc = ro - c; float R = L * 0.5 + 0.03, b = dot(oc, rd), h = b * b - dot(oc, oc) + R * R;
   if (h < 0.0) return vec4(0.0);
   h = sqrt(h); float t = max(-b - h, 0.0), t1 = -b + h;
   for (int i = 0; i < 56; i++) {
     if (t > t1) return vec4(0.0);
     vec3 p = ro + rd * t; float d = arrowSD(p);
-    if (d < 0.0006) {
-      const vec2 e = vec2(0.0008, -0.0008);
+    if (d < 0.0004) {
+      const vec2 e = vec2(0.0005, -0.0005);
       vec3 n = normalize(e.xyy * arrowSD(p + e.xyy) + e.yyx * arrowSD(p + e.yyx) + e.yxy * arrowSD(p + e.yxy) + e.xxx * arrowSD(p + e.xxx));
       vec3 Lv = normalize(vec3(-0.35, 0.55, 0.75));                     // fixed light from the viewer's upper left
-      vec3 base = vec3(1.0, 0.10, 0.06);
+      vec3 base = vec3(0.25, 1.0, 0.18);                                   // bright lime green
       vec3 col = base * (0.25 + 0.75 * max(dot(n, Lv), 0.0)) + pow(max(dot(reflect(rd, n), Lv), 0.0), 40.0) * 0.6;
       return vec4(col, uAcc.w);
     }
@@ -1058,14 +1062,14 @@ const st = JSON.parse(localStorage.getItem('mwg3') || '{}');
 if (!st.v6) delete st.sens;                        // sensitivity default is now 1 (true to life)
 for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg', 'mode']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
-for (const k of ['duck', 'arrow', 'vest']) if (st[k] != null) $(k).checked = !!st[k];
+for (const k of ['duck', 'arrow']) if (st[k] != null) $(k).checked = !!st[k];
 if (st.view) $('view').value = st.view;
 if (st.win2 != null) $('win').checked = !!st.win2;
 function saveSettings() {
   localStorage.setItem('mwg3', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
     quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win2: $('win').checked, mode: $('mode').value, view: $('view').value, v6: 1,
-    duck: $('duck').checked, arrow: $('arrow').checked, vest: $('vest').checked }));
-  $('vestc').style.display = $('vest').checked && running ? 'block' : 'none';
+    duck: $('duck').checked, arrow: $('arrow').checked }));
+  $('ear').style.display = running ? 'block' : 'none';
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
 }
@@ -1074,7 +1078,15 @@ function rebuild() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(resiz
 $('sens').addEventListener('input', saveSettings);
 $('showhud').addEventListener('input', saveSettings);
 $('win').addEventListener('input', saveSettings);
-for (const k of ['duck', 'arrow', 'vest']) $(k).addEventListener('input', saveSettings);
+for (const k of ['duck', 'arrow']) $(k).addEventListener('input', saveSettings);
+let vestOpen = false;
+function showVest(on) {
+  vestOpen = on;
+  for (const id of ['vestc', 'vclose']) $(id).style.display = on ? 'block' : 'none';
+  if (on) $('panel').style.display = 'none';
+}
+$('ear').onclick = $('vestbtn').onclick = () => showVest(true);
+$('vclose').onclick = () => showVest(false);
 $('view').addEventListener('input', saveSettings);
 $('mode').addEventListener('input', () => { saveSettings(); startSim(); });
 $('lattice').addEventListener('click', () => {      // perfect, evenly spaced lattice (no jitter), then let gravity act
@@ -1319,10 +1331,14 @@ function draw(up) {
   if (duckOn) duckAxes();
   gl.uniform4f(U.uDuck, duck.p[0], duck.p[1], duck.p[2], duckOn ? DUCK_S : 0);
   gl.uniformMatrix3fv(U.uDR, false, duck.M);
-  {                                                // acceleration arrow: 1 m/s² = 3.5% of the screen height
-    const a = accLin, m = len(a), Lm = Math.min(0.2, m * 0.035), vis = $('arrow').checked ? Math.min(1, Math.max(0, (m - 0.12) / 0.25)) * 0.95 : 0;
-    gl.uniform4f(U.uAcc, a[0] / (m || 1) * Lm, a[1] / (m || 1) * Lm, a[2] / (m || 1) * Lm, vis);
-    gl.uniform3f(U.uAO, 0, 0, -D / 2);
+  {                                                // acceleration arrow, shooting out of a dot in the middle of the box
+    const a = accLin, m = len(a), u = m > 1e-6 ? [a[0] / m, a[1] / m, a[2] / m] : [1, 0, 0];
+    // length grows quickly at first so small pushes show too: 0.5 m/s² ≈ 9%, 2 m/s² ≈ 26%, then up to the box wall
+    let Lm = m < 0.08 ? 0 : 0.45 * (1 - Math.exp(-(m - 0.08) / 2.2));
+    const o = [0, 0, -D / 2], lim = [W / 2 * 0.9, H / 2 * 0.9, D / 2 * 0.95];
+    for (let k = 0; k < 3; k++) if (Math.abs(u[k]) > 1e-6) Lm = Math.min(Lm, lim[k] / Math.abs(u[k]));
+    gl.uniform4f(U.uAcc, u[0] * Lm, u[1] * Lm, u[2] * Lm, $('arrow').checked ? 1 : 0);
+    gl.uniform3f(U.uAO, o[0], o[1], o[2]);
   }
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1561,7 +1577,7 @@ if (GPU.state) startSim();          // the first start ran before the net existe
 // ---------------- rubber duck ----------------
 // A floating body: buoyancy holds it at the waterline, the water's flow carries it, a weak tether keeps it near
 // the middle, and it rocks to follow the local slope of the surface.
-const DUCK_S = 0.042;                            // size (box units per duck unit)
+const DUCK_S = 0.064;                            // size (box units per duck unit)
 var duck = { p: [0, 0, -0.14], v: [0, 0, 0], u: [0, 1, 0], w: [0, 0, 0], t: 0, M: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), ok: false };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1595,7 +1611,7 @@ function duckStep(dt, g) {
   for (let k = 0; k < 3; k++) {
     a[k] = g[k] + gu[k] * gm * fs / 0.35                    // gravity and buoyancy
       + (gate > 0 ? drag * (S.u[k] - duck.v[k]) : -0.3 * duck.v[k])   // carried by the water
-      + 1.6 * (dc[k] - dcu * gu[k]) * gate;                  // weak tether to the middle (sideways only)
+      + 14 * (dc[k] - dcu * gu[k]) * gate - 3 * (duck.v[k] - dot(duck.v, gu) * gu[k]) * gate;   // tether to the middle (sideways only)
     duck.v[k] += a[k] * dt; duck.p[k] += duck.v[k] * dt;
   }
   duckClamp();
@@ -1631,17 +1647,14 @@ const VEST = (() => {
   ];
   for (const k of canals) { k.s = 0; k.prev = 0; }
   const R = 0.34, oto = { u: [0, 0], s: [0, -0.6] };
-  let big = false, lastDemo = null, wDeg = [0, 0, 0];
-  cv.addEventListener('click', () => { big = !big; cv.classList.toggle('big', big); });
+  let lastDemo = null, wDeg = [0, 0, 0];
   const yaw = -0.02, pit = 0.42, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pit), sp = Math.sin(pit);
   function P(v) {                                // oblique view: x, y on the widget, z = depth (bigger = nearer)
     const x = v[0] * cy + v[2] * sy, z0 = -v[0] * sy + v[2] * cy, y = v[1] * cp - z0 * sp, z = v[1] * sp + z0 * cp;
     return [x, y, z];
   }
   const at = (c, a, b, r, t) => [c[0] + r * (Math.cos(t) * a[0] + Math.sin(t) * b[0]), c[1] + r * (Math.cos(t) * a[1] + Math.sin(t) * b[1]), c[2] + r * (Math.cos(t) * a[2] + Math.sin(t) * b[2])];
-  function draw(dt, up) {
-    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  function update(dt, up) {                       // runs every frame, so the organ keeps "feeling" while hidden
     // ---- signals
     if (gyroOK) wDeg = gyro.slice();
     else {                                       // no gyroscope (or the drag demo): turning speed from the demo angles
@@ -1657,65 +1670,82 @@ const VEST = (() => {
     const fx = up[0] / 9.81, fy = up[1] / 9.81, fz = up[2] / 9.81, sm = Math.min(1, dt / 0.08);
     const tu = [-fx * 0.75, -fz * 0.75], ts = [-fz * 0.75, -fy * 0.75];       // stones lag the push / sink with gravity
     for (let k = 0; k < 2; k++) { oto.u[k] += (tu[k] - oto.u[k]) * sm; oto.s[k] += (ts[k] - oto.s[k]) * sm; }
-    // ---- drawing
+  }
+  function draw() {
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, w, h);
-    const top = big ? 46 : 22, bot = big ? 74 : 30, sc = Math.min(w, h - top - bot) / 2 / 0.7;
-    const ox = w / 2 - 0.12 * sc, oy = top + (h - top - bot) / 2 + 0.06 * sc;
+    const fsz = Math.max(13, Math.min(17, w / 26));
+    const top = 84, infoH = Math.min(h * 0.4, 330), dh = h - top - infoH;
+    const sc = Math.min(w * 0.8 / 1.2, dh * 0.86 / 1.3);           // the organ spans about x -0.35..0.85, y -0.5..0.8
+    const ox = w / 2 - 0.25 * sc, oy = top + dh / 2 + 0.15 * sc;
     const S = v => { const p = P(v); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
     const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
     cx.lineCap = 'round'; cx.lineJoin = 'round';
     const order = canals.slice().sort((a, b) => P(a.c)[2] - P(b.c)[2]);
     const drawCanal = k => {
       const bend = Math.max(-1, Math.min(1, k.s / 90)), lag = -bend * 0.9;
-      // ampulla: the bulge nearest the vestibule
       const oc = [-k.c[0], -k.c[1], -k.c[2]], ta = Math.atan2(oc[0] * k.b[0] + oc[1] * k.b[1] + oc[2] * k.b[2], oc[0] * k.a[0] + oc[1] * k.a[1] + oc[2] * k.a[2]);
       cx.beginPath();
-      for (let i = 0; i <= 64; i++) { const q = S(at(k.c, k.a, k.b, R, i / 64 * Math.PI * 2)); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }
-      cx.strokeStyle = rgba(k.col, 0.28); cx.lineWidth = 0.075 * sc; cx.stroke();
-      cx.strokeStyle = rgba(k.col, 0.75 + 0.25 * Math.abs(bend)); cx.lineWidth = 0.022 * sc; cx.stroke();
-      // the fluid: three bright beads that slide back against a turn
-      cx.fillStyle = 'rgba(235,250,255,.95)';
-      for (let j = 1; j <= 3; j++) { const q = S(at(k.c, k.a, k.b, R, ta + j * Math.PI / 2 + lag)); cx.beginPath(); cx.arc(q[0], q[1], 0.026 * sc, 0, 7); cx.fill(); }
+      for (let i = 0; i <= 72; i++) { const q = S(at(k.c, k.a, k.b, R, i / 72 * Math.PI * 2)); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }
+      cx.strokeStyle = rgba(k.col, 0.25); cx.lineWidth = 0.075 * sc; cx.stroke();
+      cx.strokeStyle = rgba(k.col, 0.7 + 0.3 * Math.abs(bend)); cx.lineWidth = 0.018 * sc; cx.stroke();
+      cx.fillStyle = 'rgba(235,250,255,.95)';             // the fluid: beads that slide back against a turn
+      for (let j = 1; j <= 5; j++) { const q = S(at(k.c, k.a, k.b, R, ta + j * Math.PI / 3 + lag)); cx.beginPath(); cx.arc(q[0], q[1], 0.02 * sc, 0, 7); cx.fill(); }
       const A = S(at(k.c, k.a, k.b, R, ta));
-      cx.fillStyle = rgba(k.col, 0.55); cx.beginPath(); cx.arc(A[0], A[1], 0.075 * sc, 0, 7); cx.fill();
-      // the cupula: a flap across the ampulla, bent by the fluid
+      cx.fillStyle = rgba(k.col, 0.5); cx.beginPath(); cx.arc(A[0], A[1], 0.075 * sc, 0, 7); cx.fill();
       const i0 = S(at(k.c, k.a, k.b, R - 0.07, ta)), o0 = S(at(k.c, k.a, k.b, R + 0.07, ta)), tip = S(at(k.c, k.a, k.b, R + 0.07, ta - bend * 0.35));
       const hot = Math.abs(bend);
-      cx.strokeStyle = `rgb(255,${Math.round(255 - 200 * hot)},${Math.round(255 - 220 * hot)})`; cx.lineWidth = 0.03 * sc;
+      cx.strokeStyle = `rgb(255,${Math.round(255 - 200 * hot)},${Math.round(255 - 220 * hot)})`; cx.lineWidth = 0.026 * sc;
       cx.beginPath(); cx.moveTo(i0[0], i0[1]); cx.quadraticCurveTo(o0[0], o0[1], tip[0], tip[1]); cx.stroke();
-      if (big) { const L = S(at(k.c, k.a, k.b, R + 0.16, ta + Math.PI)); cx.fillStyle = rgba(k.col, 1); cx.font = '12px sans-serif'; cx.textAlign = 'center'; cx.fillText(k.name, L[0], L[1] + 4); }
+      const L = S(at(k.c, k.a, k.b, R + 0.13, ta + Math.PI)); cx.fillStyle = rgba(k.col, 1); cx.font = `bold ${fsz}px sans-serif`; cx.textAlign = 'center'; cx.fillText(k.name, L[0], L[1] + 5);
     };
-    const disc = (c, a, b, r, d, col, label) => {
+    const disc = (c, a, b, r, d, col) => {
       cx.beginPath();
       for (let i = 0; i <= 40; i++) { const q = S(at(c, a, b, r, i / 40 * Math.PI * 2)); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }
-      cx.fillStyle = 'rgba(220,235,240,.18)'; cx.fill(); cx.strokeStyle = 'rgba(220,235,240,.6)'; cx.lineWidth = 1.2; cx.stroke();
+      cx.fillStyle = 'rgba(220,235,240,.18)'; cx.fill(); cx.strokeStyle = 'rgba(220,235,240,.6)'; cx.lineWidth = 1.5; cx.stroke();
       const m = Math.hypot(d[0], d[1]), k2 = m > 1 ? 1 / m : 1;
       const q = S([c[0] + r * 0.8 * k2 * (d[0] * a[0] + d[1] * b[0]), c[1] + r * 0.8 * k2 * (d[0] * a[1] + d[1] * b[1]), c[2] + r * 0.8 * k2 * (d[0] * a[2] + d[1] * b[2])]);
-      cx.fillStyle = col; cx.beginPath(); cx.arc(q[0], q[1], 0.045 * sc, 0, 7); cx.fill();
-      if (big && label) { const L = S([c[0] - r * 1.3, c[1] - r * 0.4, c[2]]); cx.fillStyle = 'rgba(230,240,245,.85)'; cx.font = '11px sans-serif'; cx.textAlign = 'center'; cx.fillText(label, L[0], L[1]); }
+      cx.fillStyle = col; cx.beginPath(); cx.arc(q[0], q[1], 0.04 * sc, 0, 7); cx.fill();
     };
     for (const k of order) if (P(k.c)[2] < 0) drawCanal(k);
-    const V = S([0, -0.1, 0]);                   // vestibule
-    cx.fillStyle = 'rgba(200,225,235,.16)'; cx.beginPath(); cx.ellipse(V[0], V[1], 0.2 * sc, 0.27 * sc, 0, 0, 7); cx.fill();
-    disc([0.03, 0.02, 0], [1, 0, 0], [0, 0, 1], 0.13, oto.u, '#ffe08a', '타원낭');
-    disc([-0.04, -0.24, 0.02], [0, 0, 1], [0, 1, 0], 0.11, oto.s, '#ffc46b', '구형낭');
+    const V = S([0, -0.1, 0]);
+    cx.fillStyle = 'rgba(200,225,235,.14)'; cx.beginPath(); cx.ellipse(V[0], V[1], 0.2 * sc, 0.27 * sc, 0, 0, 7); cx.fill();
+    disc([0.03, 0.02, 0], [1, 0, 0], [0, 0, 1], 0.13, oto.u, '#ffe08a');
+    disc([-0.04, -0.24, 0.02], [0, 0, 1], [0, 1, 0], 0.11, oto.s, '#ffc46b');
     for (const k of order) if (P(k.c)[2] >= 0) drawCanal(k);
-    // ---- text
-    const wm = Math.hypot(...wDeg), am = Math.hypot(...accLin);
-    cx.textAlign = 'left'; cx.fillStyle = 'rgba(235,245,250,.92)';
-    cx.font = (big ? 'bold 13px' : 'bold 11px') + ' sans-serif'; cx.fillText('전정기관' + (big ? ' (휴대폰이 머리라면)' : ''), 10, big ? 20 : 15);
-    cx.font = (big ? 12 : 10.5) + 'px sans-serif';
-    cx.fillText(`회전 ${wm.toFixed(0)}°/s · 가속 ${am.toFixed(1)}m/s²`, 10, h - (big ? 54 : 10));
-    if (big) {
-      cx.fillStyle = 'rgba(235,245,250,.7)'; cx.font = '11px sans-serif';
-      cx.fillText('반고리관: 돌면 안의 액체가 뒤처져 막(빨강)을 휨.', 10, h - 36);
-      cx.fillText('계속 돌면 ~6초 뒤 다시 펴져 회전을 못 느낌.', 10, h - 22);
-      cx.fillText('이석(노란 점): 기울기와 가속을 구별 못 함.', 10, h - 8);
+    { const a = S([-0.3, 0.06, 0]), b = S([-0.3, -0.26, 0]); cx.fillStyle = 'rgba(230,240,245,.85)'; cx.font = `${fsz - 1}px sans-serif`; cx.textAlign = 'right';
+      cx.fillText('타원낭', a[0], a[1]); cx.fillText('구형낭', b[0], b[1]); }
+    // ---- title
+    cx.textAlign = 'left'; cx.fillStyle = '#eef6f8';
+    cx.font = `bold ${fsz + 6}px sans-serif`; cx.fillText('👂 전정기관', 18, 40);
+    cx.font = `${fsz - 2}px sans-serif`; cx.fillStyle = 'rgba(238,246,248,.6)'; cx.fillText('휴대폰이 내 머리라면, 오른쪽 귀 속은 지금 이렇게 느껴요', 18, 62);
+    // ---- readouts
+    let y = h - infoH + 10;
+    const pad = 18, bw = w - pad * 2;
+    cx.font = `bold ${fsz}px sans-serif`; cx.fillStyle = '#eef6f8'; cx.fillText('반고리관 — 회전 감지', pad, y + fsz); y += fsz + 10;
+    for (const k of canals) {
+      const bend = Math.max(-1, Math.min(1, k.s / 90)), wn = wDeg[0] * k.n[0] + wDeg[1] * k.n[1] + wDeg[2] * k.n[2];
+      cx.font = `${fsz - 1}px sans-serif`; cx.fillStyle = rgba(k.col, 1); cx.textAlign = 'left'; cx.fillText(k.name, pad, y + fsz - 3);
+      const bx = pad + 46, bl = bw - 46 - 168, mid = bx + bl / 2;
+      cx.fillStyle = 'rgba(255,255,255,.08)'; cx.fillRect(bx, y + 2, bl, fsz - 4);
+      cx.fillStyle = rgba(k.col, 0.9); cx.fillRect(Math.min(mid, mid + bend * bl / 2), y + 2, Math.abs(bend * bl / 2), fsz - 4);
+      cx.fillStyle = 'rgba(255,255,255,.5)'; cx.fillRect(mid - 0.5, y, 1, fsz);
+      cx.fillStyle = 'rgba(238,246,248,.85)'; cx.textAlign = 'right'; cx.fillText(`느낌 ${k.s.toFixed(0)} / 실제 ${wn.toFixed(0)}°/s`, w - pad, y + fsz - 3);
+      y += fsz + 8;
     }
+    y += 6; cx.textAlign = 'left'; cx.font = `bold ${fsz}px sans-serif`; cx.fillStyle = '#eef6f8';
+    cx.fillText(`이석 — 기울기·가속 감지   (가속 ${Math.hypot(...accLin).toFixed(1)} m/s²)`, pad, y + fsz); y += fsz + 10;
+    cx.font = `${fsz - 2}px sans-serif`; cx.fillStyle = 'rgba(238,246,248,.72)';
+    const lines = ['· 돌기 시작하면 액체가 뒤처져 막(흰→빨강)을 휘게 해요.',
+      '· 같은 속도로 계속 돌면 ~6초 뒤 막이 펴져서 "멈췄다"고 느껴요.',
+      '· 이석(노란 점)은 기울기와 가속을 구별하지 못해요.',
+      '· 눈이 보는 움직임과 이 느낌이 어긋나면 멀미가 나요.'];
+    for (const t of lines) { if (y + fsz > h - 6) break; cx.fillText(t, pad, y + fsz - 2); y += fsz + 5; }
   }
-  return { draw };
+  return { update, draw };
 })();
-function drawVest(dt, up) { if (running) VEST.draw(dt, up); }
+function drawVest(dt, up) { VEST.update(dt, up); if (vestOpen) VEST.draw(); }
 
 // ---------------- main loop ----------------
 let last = performance.now(), fps = 60, lastSend = performance.now();
@@ -1756,8 +1786,7 @@ function frame(now) {
   }
   if (GPU.state && $('showhud').checked && running && now - chk.t > 1000) { chk.t = now; checkWater(simGravity(up)); }
   if (now - simT > 1000) { simPct = 100 * simDone / Math.max(1, simDone + simLag); simDone = simLag = 0; simT = now; }
-  draw(up);
-  if ($('vest').checked) drawVest(dt, up);
+  drawVest(dt, up); if (!vestOpen) draw(up);
   if ($('showhud').checked && running)
     $('hud').textContent = ($('mode').value === 'net' ? '그물 방식' : `입자 ${np.toLocaleString()}`) + `  격자 ${GPU.state ? GPU.state.nx + '×' + GPU.state.ny + '×' + GPU.state.nz : '-'}  화면 ${fps.toFixed(0)}fps  ${gLock ? '고정' : '센서'}${GPU.floatBlend ? '' : '  (16bit)'}  실시간 ${simPct.toFixed(0)}%` +
       chk.txt + (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
