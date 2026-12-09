@@ -34,6 +34,10 @@
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
     font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
+#vestc { position: fixed; left: max(10px, env(safe-area-inset-left)); bottom: max(10px, env(safe-area-inset-bottom));
+  width: 150px; height: 178px; inset: auto auto max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  background: rgba(6, 14, 18, .58); border-radius: 16px; display: none; z-index: 3; }
+#vestc.big { width: 260px; height: 300px; }
 #hline { position: fixed; left: -50%; width: 200%; top: 50%; height: 0; border-top: 2px dashed rgba(255,255,255,.85);
   pointer-events: none; display: none; z-index: 4; box-shadow: 0 0 2px rgba(0,0,0,.6); }
 </style>
@@ -42,11 +46,13 @@
 <canvas id="c"></canvas>
 <div id="hud"></div>
 <div id="hline"></div>
+<canvas id="vestc" aria-label="전정기관"></canvas>
 
 <div id="overlay">
   <h1>💧 물결</h1>
   <p>휴대폰 화면 뒤에 물이 담긴 투명한 상자가 있다고 생각해 보세요.
-     물은 그래픽칩에서 수천~수만 개의 입자로 실제 유체 방정식을 풀어 움직여요. 기울이면 흐르고, 흔들면 튀고, 눕히면 바닥에 깔려요.</p>
+     기울이면 흐르고, 흔들면 출렁이고, 눕히면 바닥에 깔려요. 가운데엔 🦆 오리가 둥실 떠 있어요.</p>
+  <p style="font-size:13px;opacity:.75">빨간 화살표 = 휴대폰이 받는 가속도 (길수록 셈) · 왼쪽 아래 = 전정기관 위젯 (눌러서 크게)</p>
   <p style="font-size:13px;opacity:.65">화면을 톡 치면 그 자리를 손가락으로 찌른 것처럼 물이 밀려나요.</p>
   <button id="start">시작하기</button>
 </div>
@@ -62,6 +68,9 @@
   <label>배경 <select id="bg"><option value="beach" selected>바다 사진</option><option value="lake">호수 사진</option><option value="mine">내 사진</option><option value="plain">노을 하늘</option></select></label>
   <input id="bgfile" type="file" accept="image/*" hidden>
   <div class="row"><button id="bgpick">📷 내 사진으로 배경 바꾸기</button></div>
+  <label>🦆 오리 띄우기 <input id="duck" type="checkbox" checked></label>
+  <label>➡️ 가속도 화살표 (길이 = 세기) <input id="arrow" type="checkbox" checked></label>
+  <label>👂 전정기관 위젯 <input id="vest" type="checkbox" checked></label>
   <label>창문처럼 보기 (앞뒤 기울기 무시, 수면이 점선과 나란히) <input id="win" type="checkbox"></label>
   <label>보기 <select id="view"><option value="water" selected>물</option><option value="dots">입자 점만</option><option value="both">물 + 입자 점</option></select></label>
   <div class="row"><button id="lattice">🔬 같은 간격으로 점 다시 놓기 (테스트)</button></div>
@@ -70,14 +79,7 @@
     <button id="calib">기준 재설정</button>
     <button id="reset">물 다시 채우기</button>
   </div>
-  <div id="appbox" style="display:none;border-top:1px solid #ffffff22;margin-top:14px;padding-top:6px">
-    <b>투명 모드 — 다른 앱 위에 물 띄우기</b>
-    <label>물 진하기 <input id="op" type="range" min="0.1" max="0.8" step="0.05" value="0.45"></label>
-    <label>물의 양 (투명 모드) <input id="ofill" type="range" min="0.05" max="0.5" step="0.01" value="0.2"></label>
-    <div class="row"><button id="ovon">💧 투명 모드 켜기</button><button id="ovoff">끄기</button></div>
-    <div class="note">켜면 이 앱을 닫아도 다른 앱 위에 물이 떠 있어요. 화면 터치는 그대로 아래 앱으로 가요. 끄려면 알림에서 "끄기"를 누르세요.</div>
-  </div>
-  <div class="note" id="getapp" style="font-size:14px;opacity:1;margin-top:12px">📱 <a href="mulgyeol.apk" style="color:#9fe3f7">안드로이드 앱 받기</a> (투명 모드: 다른 앱 위에 물 띄우기)</div>
+  <div class="note" id="getapp" style="font-size:14px;opacity:1;margin-top:12px">📱 <a href="mulgyeol.apk" style="color:#9fe3f7">안드로이드 앱 받기</a></div>
   <div class="note">끊기면 품질을 "가볍게"로 낮춰 보세요. <a href="index.html" style="color:#9fe3f7">이전 입자 버전</a> · <a href="classic.html" style="color:#9fe3f7">예전 버전</a></div>
 </div>
 
@@ -102,8 +104,7 @@ const SCALE = 0.2;                    // metres per unit: the screen behaves lik
 
 // ---------------- WebGL2 ----------------
 const canvas = $('c');
-const TRANSPARENT = /[?&]overlay=1/.test(location.search);     // the app's "float over other apps" mode
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: TRANSPARENT, premultipliedAlpha: true });
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
 if (!gl) { fail('이 브라우저는 WebGL2를 지원하지 않아요.'); return; }
 
 const VS = `#version 300 es
@@ -119,12 +120,101 @@ uniform sampler2D uF;                         // render field: 3D grid stored as
 uniform ivec3 uR; uniform int uRT; uniform vec2 uRA;
 uniform vec3 uBox, uVox, uLight;
 uniform float uEye, uIso;
-uniform float uTransp, uOpacity;              // transparent mode: only the water is drawn, over whatever is behind
 uniform vec3 ABSORB, SCATTER;                // water colour (absorption per unit length, in-scattered colour)
 uniform sampler2D uBg;                        // background photo, standing right behind the glass tank
 uniform vec2 uBgScale;                        // cover-fit of the photo onto the back wall
 uniform float uHasBg;
 const float IOR = 1.333;
+uniform vec4 uDuck;                           // rubber duck: centre (xyz), size (w; 0 = no duck)
+uniform mat3 uDR;                             // duck axes: forward, up, side
+uniform vec4 uAcc; uniform vec3 uAO;          // acceleration arrow: vector (xyz) and visibility (w), from uAO
+
+// ---- rubber duck, as a distance field in its own frame (x forward, y up, z side; ~1 unit = body half-length)
+float sdEll(vec3 p, vec3 r) { float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1.0) / k1; }
+float smin(float a, float b, float k) { float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0); return mix(b, a, h) - k * h * (1.0 - h); }
+vec3 duckParts(vec3 p) {                      // distances: x = yellow body, y = beak, z = eyes
+  vec3 q = vec3(p.xy, abs(p.z));
+  float b = sdEll(p - vec3(0.0, 0.0, 0.0), vec3(1.0, 0.62, 0.78));
+  b = smin(b, sdEll(p - vec3(-0.78, 0.32, 0.0), vec3(0.38, 0.3, 0.36)), 0.22);          // tail, tipped up
+  b = smin(b, length(p - vec3(0.5, 0.92, 0.0)) - 0.5, 0.22);                            // head
+  b = smin(b, sdEll(q - vec3(-0.1, 0.12, 0.66), vec3(0.5, 0.26, 0.14)), 0.08);          // wings
+  float k = sdEll(p - vec3(1.02, 0.82, 0.0), vec3(0.34, 0.11, 0.24));                   // beak
+  float e = length(q - vec3(0.88, 1.08, 0.24)) - 0.085;                                 // eyes
+  return vec3(b, k, e);
+}
+float duckSD(vec3 p) { vec3 d = duckParts(p); return min(d.x, min(d.y, d.z)); }
+float duckT(vec3 ro, vec3 rd, float tmax) {    // first hit along a world ray, or -1
+  if (uDuck.w <= 0.0) return -1.0;
+  vec3 lo = ((ro - uDuck.xyz) * uDR) / uDuck.w, ld = rd * uDR;
+  vec3 oc = lo - vec3(0.0, 0.3, 0.0);
+  float b = dot(oc, ld), c = dot(oc, oc) - 1.75 * 1.75, h = b * b - c;
+  if (h < 0.0) return -1.0;
+  h = sqrt(h);
+  float t = max(-b - h, 0.0), t1 = min(-b + h, tmax / uDuck.w);
+  for (int i = 0; i < 48; i++) {
+    if (t > t1) return -1.0;
+    float d = duckSD(lo + ld * t);
+    if (d < 0.004) return t * uDuck.w;
+    t += d;
+  }
+  return -1.0;
+}
+vec3 duckShade(vec3 pw, vec3 rd) {
+  vec3 p = ((pw - uDuck.xyz) * uDR) / uDuck.w;
+  const vec2 e = vec2(0.004, -0.004);
+  vec3 n = normalize(e.xyy * duckSD(p + e.xyy) + e.yyx * duckSD(p + e.yyx) + e.yxy * duckSD(p + e.yxy) + e.xxx * duckSD(p + e.xxx));
+  n = normalize(uDR * n);
+  vec3 m = duckParts(p);
+  vec3 base = vec3(1.0, 0.70, 0.02); float gloss = 0.35;                  // yellow rubber (linear colour)
+  if (m.y < m.x && m.y < m.z) base = vec3(1.0, 0.22, 0.01);              // orange beak
+  if (m.z < m.x && m.z < m.y) { base = vec3(0.004); gloss = 0.9; }        // shiny black eyes
+  float dif = max(dot(n, uLight), 0.0);
+  float wrap = 0.5 + 0.5 * dot(n, uLight);
+  vec3 col = base * (0.18 + 0.55 * dif + 0.25 * wrap);
+  vec3 r = reflect(rd, n);
+  col += gloss * (pow(max(dot(r, uLight), 0.0), 80.0) * 1.4 + 0.05);
+  col += base * 0.25 * pow(1.0 - abs(dot(n, rd)), 3.0);                 // soft rim
+  return col;
+}
+// ---- acceleration arrow
+float sdCap(vec3 p, vec3 a, vec3 b, float r) { vec3 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0); return length(pa - ba * h) - r; }
+float sdCone(vec3 p, vec3 a, vec3 b, float ra) {  // capped cone: base centre a (radius ra) to tip b
+  float rba = -ra, baba = dot(b - a, b - a), papa = dot(p - a, p - a), paba = dot(p - a, b - a) / baba;
+  float x = sqrt(max(papa - paba * paba * baba, 0.0));
+  float cax = max(0.0, x - (paba < 0.5 ? ra : 0.0)), cay = abs(paba - 0.5) - 0.5;
+  float k = rba * rba + baba, f = clamp((rba * (x - ra) + paba * baba) / k, 0.0, 1.0);
+  float cbx = x - ra - f * rba, cby = paba - f;
+  float sg = (cbx < 0.0 && cay < 0.0) ? -1.0 : 1.0;
+  return sg * sqrt(min(cax * cax + cay * cay * baba, cbx * cbx + cby * cby * baba));
+}
+float arrowSD(vec3 p) {
+  float L = length(uAcc.xyz); vec3 u = uAcc.xyz / max(L, 1e-5);
+  float hl = min(0.07, L * 0.45), r = 0.011;
+  vec3 b = uAO + u * (L - hl);
+  float d = min(sdCap(p, uAO, b, r), sdCone(p, b, uAO + u * L, r * 2.7));
+  return min(d, length(p - uAO) - r * 1.9);                             // a ball marks where it starts
+}
+vec4 arrow(vec3 ro, vec3 rd) {
+  if (uAcc.w <= 0.0) return vec4(0.0);
+  float L = length(uAcc.xyz); vec3 c = uAO + uAcc.xyz * 0.5;
+  vec3 oc = ro - c; float R = L * 0.5 + 0.04, b = dot(oc, rd), h = b * b - dot(oc, oc) + R * R;
+  if (h < 0.0) return vec4(0.0);
+  h = sqrt(h); float t = max(-b - h, 0.0), t1 = -b + h;
+  for (int i = 0; i < 56; i++) {
+    if (t > t1) return vec4(0.0);
+    vec3 p = ro + rd * t; float d = arrowSD(p);
+    if (d < 0.0006) {
+      const vec2 e = vec2(0.0008, -0.0008);
+      vec3 n = normalize(e.xyy * arrowSD(p + e.xyy) + e.yyx * arrowSD(p + e.yyx) + e.yxy * arrowSD(p + e.yxy) + e.xxx * arrowSD(p + e.xxx));
+      vec3 Lv = normalize(vec3(-0.35, 0.55, 0.75));                     // fixed light from the viewer's upper left
+      vec3 base = vec3(1.0, 0.10, 0.06);
+      vec3 col = base * (0.25 + 0.75 * max(dot(n, Lv), 0.0)) + pow(max(dot(reflect(rd, n), Lv), 0.0), 40.0) * 0.6;
+      return vec4(col, uAcc.w);
+    }
+    t += d;
+  }
+  return vec4(0.0);
+}
 
 float tileS(vec2 xy, int k) { return texture(uF, (vec2(float(k % uRT) * float(uR.x), float(k / uRT) * float(uR.y)) + xy) / uRA).r; }
 float fld(vec3 p) {
@@ -202,6 +292,11 @@ vec3 absorb(vec3 col, float L) { vec3 tr = exp(-ABSORB * L); return col * tr + S
 vec3 secondary(vec3 ro, vec3 rd, bool inW) {
   int f; float tw = wallT(ro, rd, f);
   float t2 = march(ro, rd, tw, inW, 1.7);
+  float tD = duckT(ro, rd, tw);
+  if (tD > 0.0) {
+    float wd = inW ? (t2 > 0.0 ? min(t2, tD) : tD) : (t2 > 0.0 && t2 < tD ? tD - t2 : 0.0);
+    return absorb(duckShade(ro + rd * tD, rd), wd);
+  }
   float wl = inW ? (t2 > 0.0 ? t2 : tw) : (t2 > 0.0 ? tw - t2 : 0.0);
   return absorb(shadeWall(ro + rd * tw, rd, f), wl);
 }
@@ -214,8 +309,12 @@ void main() {
   int f; float tw = wallT(S, d, f);
   bool inside = fld(S + d * 1e-3) > uIso;
   float t = march(S, d, tw, inside, 0.8);
+  float tD = duckT(S, d, tw);
   vec3 col;
-  if (t < 0.0) {
+  if (tD > 0.0 && (t < 0.0 || tD < t)) {                    // the duck, in front of the water surface
+    col = duckShade(S + d * tD, d);
+    if (inside) col = absorb(col, tD);
+  } else if (t < 0.0) {
     col = shadeWall(S + d * tw, d, f);
     if (inside) col = absorb(col, tw);
   } else {
@@ -239,22 +338,8 @@ void main() {
   float fs = fld(vec3(S.xy, -0.004)) - uIso;
   col += vec3(0.75, 0.92, 1.0) * exp(-abs(fs) / 0.05) * 0.18;
   col += vec3(1.0) * 0.006 * smoothstep(0.2, 1.0, vUV.y + (1.0 - vUV.x) * 0.3);   // screen glass sheen
-  if (uTransp > 0.5) {
-    // how much water this pixel looks through, its surface glints and the waterline on the glass
-    float path = 0.0, glint = 0.0;
-    if (t >= 0.0) {
-      vec3 p = S + d * t, N = nrm(p); if (dot(N, d) > 0.0) N = -N;
-      path = inside ? t : tw - t;
-      glint = spec(reflect(d, N)) + fres(max(dot(-d, N), 0.0)) * 0.35;
-    } else if (inside) path = tw;
-    float line = exp(-abs(fs) / 0.012);
-    float a = clamp(uOpacity * (1.0 - exp(-path * 7.0)) + glint * 0.6 + line * 0.55, 0.0, 1.0);
-    if (a < 0.004) { o = vec4(0.0); return; }
-    vec3 tint = exp(-ABSORB * 0.12) * 0.75 + SCATTER * 2.0;
-    vec3 c = (tint * uOpacity * (1.0 - exp(-path * 7.0)) + vec3(0.9, 0.97, 1.0) * (glint * 0.6 + line * 0.55)) / a;
-    o = vec4(sqrt(max(c, 0.0)) * a, a);          // premultiplied alpha
-    return;
-  }
+  vec4 ar = arrow(S, d);                        // drawn on top: always visible
+  col = mix(col, ar.rgb, ar.a);
   o = vec4(sqrt(max(col, 0.0)), 1.0);              // linear -> sRGB-ish
 }`;
 
@@ -279,7 +364,6 @@ const vao = gl.createVertexArray();
 // Particles live in float textures (one texel per particle). Each step:
 //   particles -> grid (splat with additive blending) -> gravity -> pressure (Jacobi) -> grid -> particles.
 // Grids are 3D but stored as 2D "atlases": one tile per z-slice.
-const OVERLAY_OPACITY = +((/[?&]op=([0-9.]+)/.exec(location.search) || [0, '0.45'])[1]);
 const NET_RAMP = +((/ramp=([0-9.]+)/.exec(location.search) || [0, '4'])[1]);
 const SPRAY_ON = /spray=[1-9]/.test(location.search);
 const SLOPE_K = +((/slope=([0-9.]+)/.exec(location.search) || [0, '0'])[1]);
@@ -883,7 +967,17 @@ function onMotion(e) {
   if (!fInit) { for (let k = 0; k < 3; k++) f[k] = fSlow[k] = raw[k]; fInit = true; }
   const a1 = 1 - Math.exp(-dt / 0.04), a2 = 1 - Math.exp(-dt / 1.0);
   for (let k = 0; k < 3; k++) { f[k] += (raw[k] - f[k]) * a1; fSlow[k] += (raw[k] - fSlow[k]) * a2; }
+  // linear acceleration (gravity removed): from the phone itself if it offers it, else our own split
+  const la = e.acceleration, lin = la && la.x != null ? [la.x * ca - la.y * sa, la.x * sa + la.y * ca, la.z] : [raw[0] - fSlow[0], raw[1] - fSlow[1], raw[2] - fSlow[2]];
+  const a3 = 1 - Math.exp(-dt / 0.06);
+  for (let k = 0; k < 3; k++) accLin[k] += (lin[k] - accLin[k]) * a3;
+  // rotation speed (°/s) around the phone's x, y, z axes
+  const rr = e.rotationRate;
+  if (rr && rr.alpha != null) { gyroOK = true; const bx = rr.beta || 0, gy = rr.gamma || 0;
+    const w = [bx * ca - gy * sa, bx * sa + gy * ca, rr.alpha || 0], a4 = 1 - Math.exp(-dt / 0.03);
+    for (let k = 0; k < 3; k++) gyro[k] += (w[k] - gyro[k]) * a4; }
 }
+const accLin = [0, 0, 0], gyro = [0, 0, 0]; let gyroOK = false;
 const diag = { n: 0, hz: 0, t: 0, m: 0, mMax: 0, lock: 0, sm: 0, st: 0 };
 let demo = { roll: 0, pitch: 0.75 }, running = false, tAll = 0, stillSince = 0, gLock = null, gGlide = false, frameDt = 1 / 60;
 function upNow() {
@@ -932,7 +1026,7 @@ function startSim(jitter) {
     }
     np = st.np; haveField = false;
     if (window.__net) { const gg = simGravity(upNow()), gm = Math.hypot(...gg) || 1;
-    NET.init({ W, H, D, fill: +$('fill').value, up: [-gg[0] / gm, -gg[1] / gm, -gg[2] / gm] }); }
+    NET.init({ W, H, D, fill: +$('fill').value, up: [-gg[0] / gm, -gg[1] / gm, -gg[2] / gm] }); if (duck) duck.ok = false; }
   } catch (err) { fail('물 계산을 준비하지 못했어요: ' + err.message); }
 }
 
@@ -964,11 +1058,14 @@ const st = JSON.parse(localStorage.getItem('mwg3') || '{}');
 if (!st.v6) delete st.sens;                        // sensitivity default is now 1 (true to life)
 for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg', 'mode']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
+for (const k of ['duck', 'arrow', 'vest']) if (st[k] != null) $(k).checked = !!st[k];
 if (st.view) $('view').value = st.view;
 if (st.win2 != null) $('win').checked = !!st.win2;
 function saveSettings() {
   localStorage.setItem('mwg3', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
-    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win2: $('win').checked, mode: $('mode').value, view: $('view').value, v6: 1 }));
+    quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win2: $('win').checked, mode: $('mode').value, view: $('view').value, v6: 1,
+    duck: $('duck').checked, arrow: $('arrow').checked, vest: $('vest').checked }));
+  $('vestc').style.display = $('vest').checked && running ? 'block' : 'none';
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
 }
@@ -977,6 +1074,7 @@ function rebuild() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(resiz
 $('sens').addEventListener('input', saveSettings);
 $('showhud').addEventListener('input', saveSettings);
 $('win').addEventListener('input', saveSettings);
+for (const k of ['duck', 'arrow', 'vest']) $(k).addEventListener('input', saveSettings);
 $('view').addEventListener('input', saveSettings);
 $('mode').addEventListener('input', () => { saveSettings(); startSim(); });
 $('lattice').addEventListener('click', () => {      // perfect, evenly spaced lattice (no jitter), then let gravity act
@@ -1005,13 +1103,7 @@ saveSettings();
 
 async function keepAwake() { try { if ('wakeLock' in navigator) await navigator.wakeLock.request('screen'); } catch (_) {} }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
-if (window.Android) {                          // running inside the phone app
-  $('appbox').style.display = 'block';
-  $('getapp').style.display = 'none';
-  for (const k of ['op', 'ofill']) { const v = localStorage.getItem('mw_' + k); if (v) $(k).value = v; $(k).addEventListener('input', () => localStorage.setItem('mw_' + k, $(k).value)); }
-  $('ovon').onclick = () => Android.startOverlay(`overlay=1&op=${$('op').value}&fill=${$('ofill').value}&color=${$('color').value}&sens=${$('sens').value}`);
-  $('ovoff').onclick = () => Android.stopOverlay();
-}
+if (location.protocol === 'file:') $('getapp').style.display = 'none';   // already inside the phone app
 $('start').onclick = async () => {
   if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
     try { await DeviceMotionEvent.requestPermission(); } catch (_) {}
@@ -1022,6 +1114,7 @@ $('start').onclick = async () => {
   $('overlay').style.display = 'none';
   $('gear').style.display = 'block';
   running = true;
+  saveSettings();
   setTimeout(() => {
     if (!sensorAlive) {
       $('hud').style.display = 'block';
@@ -1208,7 +1301,6 @@ function draw(up) {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fs.field);
   gl.uniform1i(U.uBg, 1);
   gl.uniform1f(U.uHasBg, bgAspect > 0 ? 1 : 0);
-  gl.uniform1f(U.uTransp, TRANSPARENT ? 1 : 0); gl.uniform1f(U.uOpacity, OVERLAY_OPACITY);
   {                                                // cover-fit the photo, slightly zoomed so the side views stay in it
     const bA = W / H, iA = bgAspect || 1, z = 0.8;
     gl.uniform2f(U.uBgScale, (iA > bA ? bA / iA : 1) * z, (iA > bA ? 1 : iA / bA) * z);
@@ -1223,6 +1315,15 @@ function draw(up) {
   gl.uniform1f(U.uEye, EYE);
   const view = $('view').value;
   gl.uniform1f(U.uIso, haveField && view !== 'dots' ? 0.5 : 1e9);
+  const duckOn = $('duck').checked && $('mode').value === 'net' && duck.ok && view !== 'dots';
+  if (duckOn) duckAxes();
+  gl.uniform4f(U.uDuck, duck.p[0], duck.p[1], duck.p[2], duckOn ? DUCK_S : 0);
+  gl.uniformMatrix3fv(U.uDR, false, duck.M);
+  {                                                // acceleration arrow: 1 m/s² = 3.5% of the screen height
+    const a = accLin, m = len(a), Lm = Math.min(0.2, m * 0.035), vis = $('arrow').checked ? Math.min(1, Math.max(0, (m - 0.12) / 0.25)) * 0.95 : 0;
+    gl.uniform4f(U.uAcc, a[0] / (m || 1) * Lm, a[1] / (m || 1) * Lm, a[2] / (m || 1) * Lm, vis);
+    gl.uniform3f(U.uAO, 0, 0, -D / 2);
+  }
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   if (view !== 'water') drawDots();
@@ -1434,10 +1535,188 @@ const NET = (() => {
       out.push(box.c[0] + s * fr.e1[0] + t * fr.e2[0] + e * fr.up[0], box.c[1] + s * fr.e1[1] + t * fr.e2[1] + e * fr.up[1], box.c[2] + s * fr.e1[2] + t * fr.e2[2] + e * fr.up[2]); }
     return out;
   }
-  return { init, setUp, step, poke, splash, drops, get spawned() { return spawned; }, upload, stats, points, get frame() { return fr; }, get remaps() { return remaps; }, get dims() { return [NX, NY]; } };
+  // the water under a box point: surface height and normal, and how fast the water there is flowing
+  function sample(p) {
+    if (!fr) return null;
+    const q = [p[0] - box.c[0], p[1] - box.c[1], p[2] - box.c[2]];
+    const fx = (dot3(q, fr.e1) - fr.o0) / fr.Lx - 0.5, fy = (dot3(q, fr.e2) - fr.o1) / fr.Ly - 0.5;
+    const H = (x, y) => {                       // bilinear surface height (dry columns count as the floor)
+      x = Math.max(0, Math.min(NX - 1.001, x)); y = Math.max(0, Math.min(NY - 1.001, y));
+      const x0 = Math.floor(x), y0 = Math.floor(y), a = x - x0, b = y - y0, i = y0 * NX + x0;
+      const h = j => Math.min(d[j], cap) - fr.half;
+      return (h(i) * (1 - a) + h(i + 1) * a) * (1 - b) + (h(i + NX) * (1 - a) + h(i + NX + 1) * a) * b;
+    };
+    const r = 2.5, hs = (H(fx + r, fy) - H(fx - r, fy)) / (2 * r * fr.Lx), ht = (H(fx, fy + r) - H(fx, fy - r)) / (2 * r * fr.Ly);
+    const xi = Math.max(0, Math.min(NX - 1, Math.round(fx))), yi = Math.max(0, Math.min(NY - 1, Math.round(fy))), i = yi * NX + xi;
+    const dep = Math.max(0.02, Math.min(d[i], cap));
+    const u1 = 0.5 * (qx[i] + (xi > 0 ? qx[i - 1] : 0)) / dep, u2 = 0.5 * (qy[i] + (yi > 0 ? qy[i - NX] : 0)) / dep;
+    return { h: H(fx, fy), hp: dot3(q, fr.up), up: fr.up, wet: d[i] > 0.004,
+             n: norm([fr.up[0] - hs * fr.e1[0] - ht * fr.e2[0], fr.up[1] - hs * fr.e1[1] - ht * fr.e2[1], fr.up[2] - hs * fr.e1[2] - ht * fr.e2[2]]),
+             u: [u1 * fr.e1[0] + u2 * fr.e2[0], u1 * fr.e1[1] + u2 * fr.e2[1], u1 * fr.e1[2] + u2 * fr.e2[2]] };
+  }
+  return { init, setUp, step, poke, sample, splash, drops, get spawned() { return spawned; }, upload, stats, points, get frame() { return fr; }, get remaps() { return remaps; }, get dims() { return [NX, NY]; } };
 })();
 window.__net = NET;
 if (GPU.state) startSim();          // the first start ran before the net existed
+// ---------------- rubber duck ----------------
+// A floating body: buoyancy holds it at the waterline, the water's flow carries it, a weak tether keeps it near
+// the middle, and it rocks to follow the local slope of the surface.
+const DUCK_S = 0.042;                            // size (box units per duck unit)
+var duck = { p: [0, 0, -0.14], v: [0, 0, 0], u: [0, 1, 0], w: [0, 0, 0], t: 0, M: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), ok: false };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function duckReset(g) {
+  const gm = len(g) || 1, gu = [-g[0] / gm, -g[1] / gm, -g[2] / gm];
+  duck.p = [0, 0, -D / 2]; duck.v = [0, 0, 0]; duck.u = gu.slice(); duck.w = [0, 0, 0];
+  const S = NET.sample(duck.p);                 // start on the surface
+  if (S) { const k = S.h - S.hp + 0.003; for (let j = 0; j < 3; j++) duck.p[j] += k * S.up[j]; }
+  duck.ok = true; duckClamp();
+}
+window.__duck = duck;
+function duckClamp() {
+  const m = DUCK_S * 1.45, lo = [-W / 2, -H / 2, -D], hi = [W / 2, H / 2, 0];
+  for (let k = 0; k < 3; k++) {
+    const a = lo[k] + m, b = hi[k] - m;
+    if (a > b) { duck.p[k] = (lo[k] + hi[k]) / 2; duck.v[k] = 0; continue; }
+    if (duck.p[k] < a) { duck.p[k] = a; if (duck.v[k] < 0) duck.v[k] *= -0.2; }
+    if (duck.p[k] > b) { duck.p[k] = b; if (duck.v[k] > 0) duck.v[k] *= -0.2; }
+  }
+}
+function duckStep(dt, g) {
+  const S = NET.sample(duck.p); if (!S) return;
+  duck.t += dt;
+  const gm = len(g) || 1, gu = [-g[0] / gm, -g[1] / gm, -g[2] / gm];
+  const bob = 0.0035 * Math.sin(duck.t * 2.1) + 0.0015 * Math.sin(duck.t * 3.3 + 1);    // gentle idle bobbing
+  const z = S.h - S.hp;                         // how far the duck's centre is below the water surface
+  const gate = Math.min(1, Math.max(0, (z + 0.075) / 0.03));                        // fully out of the water: no buoyancy
+  const fs = gate * Math.max(0, Math.min(3, 0.35 + (z - (-0.003 + bob)) / 0.9));
+  const a = [0, 0, 0], drag = 6 + 10 * Math.min(1, fs / 0.35), dc = [-duck.p[0], -duck.p[1], -D / 2 - duck.p[2]];
+  const dcu = dot(dc, gu);
+  for (let k = 0; k < 3; k++) {
+    a[k] = g[k] + gu[k] * gm * fs / 0.35                    // gravity and buoyancy
+      + (gate > 0 ? drag * (S.u[k] - duck.v[k]) : -0.3 * duck.v[k])   // carried by the water
+      + 1.6 * (dc[k] - dcu * gu[k]) * gate;                  // weak tether to the middle (sideways only)
+    duck.v[k] += a[k] * dt; duck.p[k] += duck.v[k] * dt;
+  }
+  duckClamp();
+  // rocking: the duck's up turns toward the surface normal (a springy, damped turn)
+  const wob = [0.05 * Math.sin(duck.t * 1.3), 0, 0.05 * Math.cos(duck.t * 1.7)];
+  const N = norm([S.n[0] * gate + gu[0] * (1 - gate) + wob[0], S.n[1] * gate + gu[1] * (1 - gate) + wob[1], S.n[2] * gate + gu[2] * (1 - gate) + wob[2]]);
+  const tq = cross(duck.u, N);
+  for (let k = 0; k < 3; k++) duck.w[k] += (40 * tq[k] - 4.5 * duck.w[k]) * dt;
+  const du = cross(duck.w, duck.u);
+  duck.u = norm([duck.u[0] + du[0] * dt, duck.u[1] + du[1] * dt, duck.u[2] + du[2] * dt]);
+  const wu = dot(duck.w, duck.u); for (let k = 0; k < 3; k++) duck.w[k] -= wu * duck.u[k];
+}
+function duckAxes() {                            // forward / up / side, for the shader
+  const ps = 0.55 + 0.35 * Math.sin(duck.t * 0.21);           // mostly in profile, turned a little toward you, slowly turning
+  let f = [Math.cos(ps), 0, Math.sin(ps)], u = duck.u, c = dot(f, u);
+  f = [f[0] - c * u[0], f[1] - c * u[1], f[2] - c * u[2]];
+  if (len(f) < 0.1) { c = -u[1]; f = [-c * u[0], -1 - c * u[1], -c * u[2]]; }
+  f = norm(f); const sd = cross(f, u);
+  duck.M.set([f[0], f[1], f[2], u[0], u[1], u[2], sd[0], sd[1], sd[2]]);
+}
+
+// ---------------- vestibular widget: the inner-ear balance organ, as if the phone were your head ----------------
+// Semicircular canals (3 rings at right angles) sense turning: the fluid inside lags behind the turn and bends the
+// cupula (a little flap). During a steady turn the flap slowly springs back (~6 s), so the turn stops being felt.
+// Otolith organs (utricle, saccule) sense tilt and linear acceleration alike: the stones on their gel slide.
+const VEST = (() => {
+  const cv = $('vestc'), cx = cv.getContext('2d');
+  const r2 = Math.SQRT1_2;
+  const canals = [                               // right ear, head frame: x right, y up, z back (= the phone's axes)
+    { name: '수평', n: [0, 1, 0], a: [1, 0, 0], b: [0, 0, -1], c: [0.44, -0.08, 0.02], col: [90, 209, 255] },
+    { name: '앞', n: [r2, 0, r2], a: [r2, 0, -r2], b: [0, 1, 0], c: [0.16, 0.42, -0.22], col: [255, 176, 70] },
+    { name: '뒤', n: [-r2, 0, r2], a: [r2, 0, r2], b: [0, 1, 0], c: [0.16, 0.3, 0.32], col: [190, 140, 255] },
+  ];
+  for (const k of canals) { k.s = 0; k.prev = 0; }
+  const R = 0.34, oto = { u: [0, 0], s: [0, -0.6] };
+  let big = false, lastDemo = null, wDeg = [0, 0, 0];
+  cv.addEventListener('click', () => { big = !big; cv.classList.toggle('big', big); });
+  const yaw = -0.02, pit = 0.42, cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pit), sp = Math.sin(pit);
+  function P(v) {                                // oblique view: x, y on the widget, z = depth (bigger = nearer)
+    const x = v[0] * cy + v[2] * sy, z0 = -v[0] * sy + v[2] * cy, y = v[1] * cp - z0 * sp, z = v[1] * sp + z0 * cp;
+    return [x, y, z];
+  }
+  const at = (c, a, b, r, t) => [c[0] + r * (Math.cos(t) * a[0] + Math.sin(t) * b[0]), c[1] + r * (Math.cos(t) * a[1] + Math.sin(t) * b[1]), c[2] + r * (Math.cos(t) * a[2] + Math.sin(t) * b[2])];
+  function draw(dt, up) {
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    // ---- signals
+    if (gyroOK) wDeg = gyro.slice();
+    else {                                       // no gyroscope (or the drag demo): turning speed from the demo angles
+      const cur = [demo.pitch, 0, -demo.roll];
+      if (lastDemo && dt > 0) for (let k = 0; k < 3; k++) wDeg[k] += ((cur[k] - lastDemo[k]) / dt * 57.3 - wDeg[k]) * Math.min(1, dt / 0.05);
+      lastDemo = cur;
+    }
+    if (window.__fakeGyro) wDeg = window.__fakeGyro;
+    for (const k of canals) {
+      const wn = wDeg[0] * k.n[0] + wDeg[1] * k.n[1] + wDeg[2] * k.n[2];
+      k.s += (wn - k.prev) - k.s * Math.min(1, dt / 6); k.prev = wn;          // cupula: turning speed, fading over ~6 s
+    }
+    const fx = up[0] / 9.81, fy = up[1] / 9.81, fz = up[2] / 9.81, sm = Math.min(1, dt / 0.08);
+    const tu = [-fx * 0.75, -fz * 0.75], ts = [-fz * 0.75, -fy * 0.75];       // stones lag the push / sink with gravity
+    for (let k = 0; k < 2; k++) { oto.u[k] += (tu[k] - oto.u[k]) * sm; oto.s[k] += (ts[k] - oto.s[k]) * sm; }
+    // ---- drawing
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, w, h);
+    const top = big ? 46 : 22, bot = big ? 74 : 30, sc = Math.min(w, h - top - bot) / 2 / 0.7;
+    const ox = w / 2 - 0.12 * sc, oy = top + (h - top - bot) / 2 + 0.06 * sc;
+    const S = v => { const p = P(v); return [ox + p[0] * sc, oy - p[1] * sc, p[2]]; };
+    const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+    cx.lineCap = 'round'; cx.lineJoin = 'round';
+    const order = canals.slice().sort((a, b) => P(a.c)[2] - P(b.c)[2]);
+    const drawCanal = k => {
+      const bend = Math.max(-1, Math.min(1, k.s / 90)), lag = -bend * 0.9;
+      // ampulla: the bulge nearest the vestibule
+      const oc = [-k.c[0], -k.c[1], -k.c[2]], ta = Math.atan2(oc[0] * k.b[0] + oc[1] * k.b[1] + oc[2] * k.b[2], oc[0] * k.a[0] + oc[1] * k.a[1] + oc[2] * k.a[2]);
+      cx.beginPath();
+      for (let i = 0; i <= 64; i++) { const q = S(at(k.c, k.a, k.b, R, i / 64 * Math.PI * 2)); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }
+      cx.strokeStyle = rgba(k.col, 0.28); cx.lineWidth = 0.075 * sc; cx.stroke();
+      cx.strokeStyle = rgba(k.col, 0.75 + 0.25 * Math.abs(bend)); cx.lineWidth = 0.022 * sc; cx.stroke();
+      // the fluid: three bright beads that slide back against a turn
+      cx.fillStyle = 'rgba(235,250,255,.95)';
+      for (let j = 1; j <= 3; j++) { const q = S(at(k.c, k.a, k.b, R, ta + j * Math.PI / 2 + lag)); cx.beginPath(); cx.arc(q[0], q[1], 0.026 * sc, 0, 7); cx.fill(); }
+      const A = S(at(k.c, k.a, k.b, R, ta));
+      cx.fillStyle = rgba(k.col, 0.55); cx.beginPath(); cx.arc(A[0], A[1], 0.075 * sc, 0, 7); cx.fill();
+      // the cupula: a flap across the ampulla, bent by the fluid
+      const i0 = S(at(k.c, k.a, k.b, R - 0.07, ta)), o0 = S(at(k.c, k.a, k.b, R + 0.07, ta)), tip = S(at(k.c, k.a, k.b, R + 0.07, ta - bend * 0.35));
+      const hot = Math.abs(bend);
+      cx.strokeStyle = `rgb(255,${Math.round(255 - 200 * hot)},${Math.round(255 - 220 * hot)})`; cx.lineWidth = 0.03 * sc;
+      cx.beginPath(); cx.moveTo(i0[0], i0[1]); cx.quadraticCurveTo(o0[0], o0[1], tip[0], tip[1]); cx.stroke();
+      if (big) { const L = S(at(k.c, k.a, k.b, R + 0.16, ta + Math.PI)); cx.fillStyle = rgba(k.col, 1); cx.font = '12px sans-serif'; cx.textAlign = 'center'; cx.fillText(k.name, L[0], L[1] + 4); }
+    };
+    const disc = (c, a, b, r, d, col, label) => {
+      cx.beginPath();
+      for (let i = 0; i <= 40; i++) { const q = S(at(c, a, b, r, i / 40 * Math.PI * 2)); i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1]); }
+      cx.fillStyle = 'rgba(220,235,240,.18)'; cx.fill(); cx.strokeStyle = 'rgba(220,235,240,.6)'; cx.lineWidth = 1.2; cx.stroke();
+      const m = Math.hypot(d[0], d[1]), k2 = m > 1 ? 1 / m : 1;
+      const q = S([c[0] + r * 0.8 * k2 * (d[0] * a[0] + d[1] * b[0]), c[1] + r * 0.8 * k2 * (d[0] * a[1] + d[1] * b[1]), c[2] + r * 0.8 * k2 * (d[0] * a[2] + d[1] * b[2])]);
+      cx.fillStyle = col; cx.beginPath(); cx.arc(q[0], q[1], 0.045 * sc, 0, 7); cx.fill();
+      if (big && label) { const L = S([c[0] - r * 1.3, c[1] - r * 0.4, c[2]]); cx.fillStyle = 'rgba(230,240,245,.85)'; cx.font = '11px sans-serif'; cx.textAlign = 'center'; cx.fillText(label, L[0], L[1]); }
+    };
+    for (const k of order) if (P(k.c)[2] < 0) drawCanal(k);
+    const V = S([0, -0.1, 0]);                   // vestibule
+    cx.fillStyle = 'rgba(200,225,235,.16)'; cx.beginPath(); cx.ellipse(V[0], V[1], 0.2 * sc, 0.27 * sc, 0, 0, 7); cx.fill();
+    disc([0.03, 0.02, 0], [1, 0, 0], [0, 0, 1], 0.13, oto.u, '#ffe08a', '타원낭');
+    disc([-0.04, -0.24, 0.02], [0, 0, 1], [0, 1, 0], 0.11, oto.s, '#ffc46b', '구형낭');
+    for (const k of order) if (P(k.c)[2] >= 0) drawCanal(k);
+    // ---- text
+    const wm = Math.hypot(...wDeg), am = Math.hypot(...accLin);
+    cx.textAlign = 'left'; cx.fillStyle = 'rgba(235,245,250,.92)';
+    cx.font = (big ? 'bold 13px' : 'bold 11px') + ' sans-serif'; cx.fillText('전정기관' + (big ? ' (휴대폰이 머리라면)' : ''), 10, big ? 20 : 15);
+    cx.font = (big ? 12 : 10.5) + 'px sans-serif';
+    cx.fillText(`회전 ${wm.toFixed(0)}°/s · 가속 ${am.toFixed(1)}m/s²`, 10, h - (big ? 54 : 10));
+    if (big) {
+      cx.fillStyle = 'rgba(235,245,250,.7)'; cx.font = '11px sans-serif';
+      cx.fillText('반고리관: 돌면 안의 액체가 뒤처져 막(빨강)을 휨.', 10, h - 36);
+      cx.fillText('계속 돌면 ~6초 뒤 다시 펴져 회전을 못 느낌.', 10, h - 22);
+      cx.fillText('이석(노란 점): 기울기와 가속을 구별 못 함.', 10, h - 8);
+    }
+  }
+  return { draw };
+})();
+function drawVest(dt, up) { if (running) VEST.draw(dt, up); }
+
 // ---------------- main loop ----------------
 let last = performance.now(), fps = 60, lastSend = performance.now();
 const SIM_H = 1 / 120, SIM_MAX = 6;
@@ -1466,6 +1745,7 @@ function frame(now) {
       NET.setUp([-g[0] / gm, -g[1] / gm, -g[2] / gm]);
       if (pendingPoke) { const pk = pendingPoke; const tp = [pk.o[0] + pk.d[0] * D * 0.5, pk.o[1] + pk.d[1] * D * 0.5, -D * 0.5]; if (SPRAY_ON) NET.splash(tp, 1.6); NET.poke(tp, 0.03); pendingPoke = null; }
       for (let i = 0; i < n * 3; i++) NET.step(SIM_H / 3, g);
+      if ($('duck').checked) { if (!duck.ok) duckReset(g); for (let i = 0; i < n * 2; i++) duckStep(SIM_H / 2, g); }
       if ((n > 0 || !haveField) && NET.frame) { GPU.fieldFromNet(NET.upload(), NET.frame); const dr = NET.drops(); GPU.splatDrops(dr.pos, dr.vel, dr.n); haveField = true; }
     } else
     for (let i = 0; i < n; i++) {
@@ -1477,6 +1757,7 @@ function frame(now) {
   if (GPU.state && $('showhud').checked && running && now - chk.t > 1000) { chk.t = now; checkWater(simGravity(up)); }
   if (now - simT > 1000) { simPct = 100 * simDone / Math.max(1, simDone + simLag); simDone = simLag = 0; simT = now; }
   draw(up);
+  if ($('vest').checked) drawVest(dt, up);
   if ($('showhud').checked && running)
     $('hud').textContent = ($('mode').value === 'net' ? '그물 방식' : `입자 ${np.toLocaleString()}`) + `  격자 ${GPU.state ? GPU.state.nx + '×' + GPU.state.ny + '×' + GPU.state.nz : '-'}  화면 ${fps.toFixed(0)}fps  ${gLock ? '고정' : '센서'}${GPU.floatBlend ? '' : '  (16bit)'}  실시간 ${simPct.toFixed(0)}%` +
       chk.txt + (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
@@ -1489,15 +1770,6 @@ function frame(now) {
   const hl = $('hline');
   hl.style.display = $('showhud').checked && running ? 'block' : 'none';
   if (hl.style.display === 'block') hl.style.transform = `rotate(${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(2)}deg)`;
-}
-if (TRANSPARENT) {                               // floating over other apps: only the water, no buttons
-  document.documentElement.style.background = document.body.style.background = 'transparent';
-  const q = new URLSearchParams(location.search);
-  $('mode').value = 'net'; $('showhud').checked = false;
-  for (const k of ['fill', 'color', 'sens']) if (q.get(k)) $(k).value = q.get(k);
-  startSim(); $('start').click();
-  const hide = () => { for (const id of ['gear', 'hud', 'hline', 'panel', 'overlay']) $(id).style.display = 'none'; };
-  hide(); setTimeout(hide, 1600);
 }
 requestAnimationFrame(frame);
 })();
