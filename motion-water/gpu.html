@@ -313,11 +313,12 @@ void main() {
   int f; float tw = wallT(S, d, f);
   bool inside = fld(S + d * 1e-3) > uIso;
   float t = march(S, d, tw, inside, 0.8);
-  float tD = duckT(S, d, tw);
+  float te = length(S - vec3(0.0, 0.0, uEye));             // from the eye, so a duck touching the glass isn't cut open
+  float tD0 = duckT(S - d * te, d, tw + te), tD = tD0 - te;
   vec3 col;
-  if (tD > 0.0 && (t < 0.0 || tD < t)) {                    // the duck, in front of the water surface
+  if (tD0 > 0.0 && (t < 0.0 || tD < t)) {                    // the duck, in front of the water surface
     col = duckShade(S + d * tD, d);
-    if (inside) col = absorb(col, tD);
+    if (inside) col = absorb(col, max(tD, 0.0));
   } else if (t < 0.0) {
     col = shadeWall(S + d * tw, d, f);
     if (inside) col = absorb(col, tw);
@@ -1577,7 +1578,7 @@ if (GPU.state) startSim();          // the first start ran before the net existe
 // ---------------- rubber duck ----------------
 // A floating body: buoyancy holds it at the waterline, the water's flow carries it, a weak tether keeps it near
 // the middle, and it rocks to follow the local slope of the surface.
-const DUCK_S = 0.064;                            // size (box units per duck unit)
+const DUCK_S = 0.128;                            // size (box units per duck unit)
 var duck = { p: [0, 0, -0.14], v: [0, 0, 0], u: [0, 1, 0], w: [0, 0, 0], t: 0, M: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), ok: false };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1589,10 +1590,13 @@ function duckReset(g) {
   duck.ok = true; duckClamp();
 }
 window.__duck = duck;
-function duckClamp() {
-  const m = DUCK_S * 1.45, lo = [-W / 2, -H / 2, -D], hi = [W / 2, H / 2, 0];
+const DUCK_EXT = [[-1.18, 1.38], [-0.64, 1.44], [-0.8, 0.8]];   // the duck's own size (forward, up, side)
+function duckClamp() {                           // keep the whole (turned) duck inside the tank
+  const lo = [-W / 2, -H / 2, -D], hi = [W / 2, H / 2, 0], M = duck.M;
   for (let k = 0; k < 3; k++) {
-    const a = lo[k] + m, b = hi[k] - m;
+    let mn = 0, mx = 0;
+    for (let j = 0; j < 3; j++) { const c = M[j * 3 + k] * DUCK_S, a0 = c * DUCK_EXT[j][0], a1 = c * DUCK_EXT[j][1]; mn += Math.min(a0, a1); mx += Math.max(a0, a1); }
+    const a = lo[k] - mn + 0.003, b = hi[k] - mx - 0.003;
     if (a > b) { duck.p[k] = (lo[k] + hi[k]) / 2; duck.v[k] = 0; continue; }
     if (duck.p[k] < a) { duck.p[k] = a; if (duck.v[k] < 0) duck.v[k] *= -0.2; }
     if (duck.p[k] > b) { duck.p[k] = b; if (duck.v[k] > 0) duck.v[k] *= -0.2; }
@@ -1602,9 +1606,9 @@ function duckStep(dt, g) {
   const S = NET.sample(duck.p); if (!S) return;
   duck.t += dt;
   const gm = len(g) || 1, gu = [-g[0] / gm, -g[1] / gm, -g[2] / gm];
-  const bob = 0.0035 * Math.sin(duck.t * 2.1) + 0.0015 * Math.sin(duck.t * 3.3 + 1);    // gentle idle bobbing
+  const bob = (DUCK_S / 0.042) * 0.0035 * Math.sin(duck.t * 2.1) + 0.0015 * Math.sin(duck.t * 3.3 + 1);    // gentle idle bobbing
   const z = S.h - S.hp;                         // how far the duck's centre is below the water surface
-  const gate = Math.min(1, Math.max(0, (z + 0.075) / 0.03));                        // fully out of the water: no buoyancy
+  const ks = DUCK_S / 0.042, gate = Math.min(1, Math.max(0, (z + 0.075 * ks) / (0.03 * ks)));                        // fully out of the water: no buoyancy
   const fs = gate * Math.max(0, Math.min(3, 0.35 + (z - (-0.003 + bob)) / 0.9));
   const a = [0, 0, 0], drag = 6 + 10 * Math.min(1, fs / 0.35), dc = [-duck.p[0], -duck.p[1], -D / 2 - duck.p[2]];
   const dcu = dot(dc, gu);
@@ -1614,7 +1618,7 @@ function duckStep(dt, g) {
       + 14 * (dc[k] - dcu * gu[k]) * gate - 3 * (duck.v[k] - dot(duck.v, gu) * gu[k]) * gate;   // tether to the middle (sideways only)
     duck.v[k] += a[k] * dt; duck.p[k] += duck.v[k] * dt;
   }
-  duckClamp();
+  duckAxes(); duckClamp();
   // rocking: the duck's up turns toward the surface normal (a springy, damped turn)
   const wob = [0.05 * Math.sin(duck.t * 1.3), 0, 0.05 * Math.cos(duck.t * 1.7)];
   const N = norm([S.n[0] * gate + gu[0] * (1 - gate) + wob[0], S.n[1] * gate + gu[1] * (1 - gate) + wob[1], S.n[2] * gate + gu[2] * (1 - gate) + wob[2]]);
