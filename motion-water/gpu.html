@@ -34,7 +34,18 @@
   #hud { position: fixed; left: max(14px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top));
     font: 12px ui-monospace, Menlo, monospace; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000;
     display: none; white-space: pre; }
-#vestc { position: fixed; inset: 0; width: 100%; height: 100%; background: #0a1317; display: none; z-index: 6; }
+#vestc, #accc { position: fixed; inset: 0; width: 100%; height: 100%; background: #0a1317; display: none; z-index: 6; touch-action: none; }
+#accbtn { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(126px, calc(env(safe-area-inset-top) + 126px));
+  width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35); font-size: 22px; display: none; }
+#accui { position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); display: none; z-index: 7;
+  justify-content: center; gap: 6px; flex-wrap: wrap; padding: 0 10px; }
+#accui button { padding: 9px 11px; font-size: 13px; background: #1f4552; color: #eef6f8; }
+#accui button.on { background: #5cc8e8; color: #032430; }
+#closeapp { position: fixed; left: 50%; transform: translateX(-50%); top: max(14px, env(safe-area-inset-top));
+  padding: 8px 18px; font-size: 14px; background: rgba(0,0,0,.35); color: #fff; display: none; z-index: 5; }
+#rot { position: fixed; inset: 0; background: #0a1317; z-index: 20; display: none; align-items: center; justify-content: center;
+  text-align: center; padding: 30px; font-size: 17px; line-height: 1.6; }
+@media (orientation: landscape) and (max-height: 600px) { #rot { display: flex; } }
 #ear { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(70px, calc(env(safe-area-inset-top) + 70px));
   width: 46px; height: 46px; padding: 0; border-radius: 50%; background: rgba(0,0,0,.35); font-size: 22px; display: none; }
 #vclose { position: fixed; right: max(14px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top));
@@ -49,7 +60,12 @@
 <div id="hline"></div>
 <canvas id="vestc" aria-label="전정기관"></canvas>
 <button id="ear" aria-label="전정기관 보기">👂</button>
+<canvas id="accc" aria-label="가속도"></canvas>
+<button id="accbtn" aria-label="가속도 화살표 보기">➡️</button>
+<div id="accui"><button id="arev">↔ 반대로</button><button id="aaxes">📐 좌표축</button><button id="acoord">🔢 좌표 표시</button><button id="atrail">✨ 꼬리</button></div>
 <button id="vclose" aria-label="닫기">✕</button>
+<button id="closeapp">닫기</button>
+<div id="rot">📱 세로 화면에서만 써요.<br>휴대폰을 세로로 세워 주세요.</div>
 
 <div id="overlay">
   <h1>💧 물결</h1>
@@ -67,12 +83,14 @@
   <label>민감도 <input id="sens" type="range" min="0.5" max="4" step="0.1" value="1"><span id="sensv">1.0</span></label>
   <label>방식 <select id="mode"><option value="net" selected>그물 (이어진 수면)</option><option value="particles">입자</option></select></label>
   <label>품질 <select id="quality"><option value="24">아주 적게 (약 5천 입자)</option><option value="32" selected>적게 (약 1만 3천 입자)</option><option value="40">보통 (약 2만 5천 입자)</option><option value="48">많이 (약 4만 입자)</option></select></label>
-  <label>물 색 <select id="color"><option value="sea" selected>바다</option><option value="emerald">에메랄드</option><option value="clear">맑은 물</option></select></label>
+  <label>물 색 <select id="color"><option value="sea" selected>바다</option><option value="emerald">에메랄드</option><option value="lagoon">청록 라군</option><option value="clear">맑은 물</option><option value="mint">민트</option><option value="lime">라임</option><option value="violet">보라</option><option value="pink">분홍</option><option value="red">빨강</option><option value="amber">오렌지 주스</option><option value="gold">황금</option><option value="ink">먹물</option><option value="custom">직접 고르기…</option></select>
+    <input id="ccol" type="color" value="#2a9df4" style="display:none;width:44px;height:32px;border:0;background:none"></label>
   <label>배경 <select id="bg"><option value="beach" selected>바다 사진</option><option value="lake">호수 사진</option><option value="mine">내 사진</option><option value="plain">노을 하늘</option></select></label>
   <input id="bgfile" type="file" accept="image/*" hidden>
   <div class="row"><button id="bgpick">📷 내 사진으로 배경 바꾸기</button></div>
   <label>🦆 오리 띄우기 <input id="duck" type="checkbox" checked></label>
-  <label>➡️ 가속도 화살표 (길이 = 세기) <input id="arrow" type="checkbox" checked></label>
+  <div class="row"><button id="accbtn2">➡️ 가속도 화살표 화면 보기</button></div>
+  <label>물 화면에도 가속도 화살표 표시 <input id="arrow" type="checkbox"></label>
   <div class="row"><button id="vestbtn">👂 전정기관 화면 보기</button></div>
   <label>창문처럼 보기 (앞뒤 기울기 무시, 수면이 점선과 나란히) <input id="win" type="checkbox"></label>
   <label>보기 <select id="view"><option value="water" selected>물</option><option value="dots">입자 점만</option><option value="both">물 + 입자 점</option></select></label>
@@ -81,6 +99,11 @@
   <div class="row">
     <button id="calib">기준 재설정</button>
     <button id="reset">물 다시 채우기</button>
+  </div>
+  <div id="floatbox" style="display:none;border-top:1px solid #ffffff22;margin-top:14px;padding-top:6px">
+    <b>🚤 떠 있는 배 (다른 앱 위에 계속)</b>
+    <div class="note" style="opacity:.75">물과 기름이 든 키링처럼, 작은 배가 출렁이는 창이 화면 위에 떠 있어요. 끌어서 옮기고, 길게 누르면 닫혀요.</div>
+    <div class="row"><button id="flon">🚤 띄우기</button><button id="floff">끄기</button></div>
   </div>
   <div class="note" id="getapp" style="font-size:14px;opacity:1;margin-top:12px">📱 <a href="mulgyeol.apk" style="color:#9fe3f7">안드로이드 앱 받기</a></div>
   <div class="note">끊기면 품질을 "가볍게"로 낮춰 보세요. <a href="index.html" style="color:#9fe3f7">이전 입자 버전</a> · <a href="classic.html" style="color:#9fe3f7">예전 버전</a></div>
@@ -130,7 +153,7 @@ uniform float uHasBg;
 const float IOR = 1.333;
 uniform vec4 uDuck;                           // rubber duck: centre (xyz), size (w; 0 = no duck)
 uniform mat3 uDR;                             // duck axes: forward, up, side
-uniform vec4 uAcc; uniform vec3 uAO;          // acceleration arrow: vector (xyz) and visibility (w), from uAO
+uniform vec4 uAcc; uniform vec3 uAO; uniform float uAccHot;          // acceleration arrow: vector (xyz) and visibility (w), from uAO
 
 // ---- rubber duck, as a distance field in its own frame (x forward, y up, z side; ~1 unit = body half-length)
 float sdEll(vec3 p, vec3 r) { float k0 = length(p / r), k1 = length(p / (r * r)); return k0 * (k0 - 1.0) / k1; }
@@ -192,7 +215,7 @@ float sdCone(vec3 p, vec3 a, vec3 b, float ra) {  // capped cone: base centre a 
 }
 float arrowSD(vec3 p) {
   float L = length(uAcc.xyz); vec3 u = uAcc.xyz / max(L, 1e-5);
-  float hl = min(0.045, L * 0.4), r = 0.0055;
+  float hl = min(0.04, L * 0.4), r = 0.0038;
   float dot0 = length(p - uAO) - 0.011;                                 // the dot it shoots out of
   if (L < 0.004) return dot0;
   vec3 b = uAO + u * (L - hl);
@@ -211,7 +234,8 @@ vec4 arrow(vec3 ro, vec3 rd) {
       const vec2 e = vec2(0.0005, -0.0005);
       vec3 n = normalize(e.xyy * arrowSD(p + e.xyy) + e.yyx * arrowSD(p + e.yyx) + e.yxy * arrowSD(p + e.yxy) + e.xxx * arrowSD(p + e.xxx));
       vec3 Lv = normalize(vec3(-0.35, 0.55, 0.75));                     // fixed light from the viewer's upper left
-      vec3 base = vec3(0.25, 1.0, 0.18);                                   // bright lime green
+      float hl = clamp(dot(p - uAO, uAcc.xyz) / max(dot(uAcc.xyz, uAcc.xyz), 1e-6), 0.0, 1.0);
+      vec3 base = mix(vec3(0.25, 1.0, 0.18), vec3(1.0, 0.12, 0.08), hl * uAccHot);   // green, turning red toward the tip
       vec3 col = base * (0.25 + 0.75 * max(dot(n, Lv), 0.0)) + pow(max(dot(reflect(rd, n), Lv), 0.0), 40.0) * 0.6;
       return vec4(col, uAcc.w);
     }
@@ -1040,36 +1064,49 @@ let drag = null, moved = false;
 const keys = {};
 addEventListener('keydown', e => keys[e.key] = true);
 addEventListener('keyup', e => keys[e.key] = false);
-canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, r: demo.roll, p: demo.pitch }; moved = false; });
+// Touch: tap the duck to flick it, tap the water to poke it, drag through the water to stir it.
+// (Without a motion sensor, e.g. on a computer, dragging tilts the phone instead.)
+function touchRay(e) { const S0 = [(e.clientX / innerWidth - 0.5) * W, (0.5 - e.clientY / innerHeight) * H, 0]; return { o: S0, d: norm([S0[0], S0[1], -EYE]) }; }
+let touchQ = [];                                   // touch actions, done by the main loop between simulation steps
+canvas.addEventListener('pointerdown', e => {
+  drag = { x: e.clientX, y: e.clientY, r: demo.roll, p: demo.pitch, t: performance.now(), last: touchRay(e), lt: performance.now() }; moved = false;
+  touchQ.push({ kind: 'down', ray: touchRay(e) });
+  if ($('mode').value !== 'net') { const r = touchRay(e); pendingPoke = { o: r.o, d: r.d, radius: 0.045, strength: 1.8 }; }
+});
 addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (Math.hypot(dx, dy) > 10) moved = true;
-  if (moved && !sensorAlive) {
+  if (moved && !sensorAlive && !drag.duck) {
     demo.roll = drag.r + dx / innerWidth * 2.2;
     demo.pitch = Math.max(-0.3, Math.min(1.6, drag.p + dy / innerHeight * 2.5));
+  } else if (moved) {
+    const now = performance.now(), r = touchRay(e);
+    touchQ.push({ kind: 'move', ray: r, prev: drag.last, dt: Math.max(0.008, (now - drag.lt) / 1000) });
+    drag.last = r; drag.lt = now;
   }
 });
-addEventListener('pointerup', e => {
-  if (drag && !moved) {
-    const S0 = [(e.clientX / innerWidth - 0.5) * W, (0.5 - e.clientY / innerHeight) * H, 0];
-    pendingPoke = { o: S0, d: norm([S0[0], S0[1], -EYE]), radius: 0.045, strength: 1.8 };
-  }
-  drag = null;
-});
+addEventListener('pointerup', () => { drag = null; });
 
 // ---------------- UI ----------------
 const st = JSON.parse(localStorage.getItem('mwg3') || '{}');
 if (!st.v6) delete st.sens;                        // sensitivity default is now 1 (true to life)
 for (const k of ['fill', 'depth', 'sens', 'quality', 'color', 'bg', 'mode']) if (st[k] != null) $(k).value = st[k];
 $('showhud').checked = !!st.hud;
-for (const k of ['duck', 'arrow']) if (st[k] != null) $(k).checked = !!st[k];
+if (st.duck != null) $('duck').checked = !!st.duck;
+if (st.arrow2 != null) $('arrow').checked = !!st.arrow2;
+if (st.ccol) $('ccol').value = st.ccol;
+const accOpt = Object.assign({ rev: false, axes: true, coord: true, trail: true }, st.acc || {});
 if (st.view) $('view').value = st.view;
 if (st.win2 != null) $('win').checked = !!st.win2;
 function saveSettings() {
   localStorage.setItem('mwg3', JSON.stringify({ fill: $('fill').value, depth: $('depth').value, sens: $('sens').value,
     quality: $('quality').value, color: $('color').value, bg: $('bg').value, hud: $('showhud').checked, win2: $('win').checked, mode: $('mode').value, view: $('view').value, v6: 1,
-    duck: $('duck').checked, arrow: $('arrow').checked }));
+    duck: $('duck').checked, arrow2: $('arrow').checked, ccol: $('ccol').value, acc: accOpt }));
+  $('ccol').style.display = $('color').value === 'custom' ? 'inline-block' : 'none';
+  for (const [id, k] of [['arev', 'rev'], ['aaxes', 'axes'], ['acoord', 'coord'], ['atrail', 'trail']]) $(id).classList.toggle('on', !!accOpt[k]);
+  $('accbtn').style.display = running ? 'block' : 'none';
+  $('closeapp').style.display = running ? 'block' : 'none';
   $('ear').style.display = running ? 'block' : 'none';
   $('sensv').textContent = (+$('sens').value).toFixed(1);
   $('hud').style.display = $('showhud').checked ? 'block' : 'none';
@@ -1080,14 +1117,25 @@ $('sens').addEventListener('input', saveSettings);
 $('showhud').addEventListener('input', saveSettings);
 $('win').addEventListener('input', saveSettings);
 for (const k of ['duck', 'arrow']) $(k).addEventListener('input', saveSettings);
-let vestOpen = false;
-function showVest(on) {
-  vestOpen = on;
-  for (const id of ['vestc', 'vclose']) $(id).style.display = on ? 'block' : 'none';
-  if (on) $('panel').style.display = 'none';
+let screenName = 'water';                       // which full screen is showing: water, vest (inner ear) or acc (arrow)
+function showScreen(n) {
+  screenName = n;
+  $('vestc').style.display = n === 'vest' ? 'block' : 'none';
+  $('accc').style.display = n === 'acc' ? 'block' : 'none';
+  $('accui').style.display = n === 'acc' ? 'flex' : 'none';
+  $('vclose').style.display = n === 'water' ? 'none' : 'block';
+  $('panel').style.display = 'none';
 }
-$('ear').onclick = $('vestbtn').onclick = () => showVest(true);
-$('vclose').onclick = () => showVest(false);
+$('ear').onclick = $('vestbtn').onclick = () => showScreen('vest');
+$('accbtn').onclick = $('accbtn2').onclick = () => showScreen('acc');
+$('vclose').onclick = () => showScreen('water');
+for (const [id, k] of [['arev', 'rev'], ['aaxes', 'axes'], ['acoord', 'coord'], ['atrail', 'trail']]) $(id).onclick = () => { accOpt[k] = !accOpt[k]; saveSettings(); };
+$('closeapp').onclick = () => { if (window.Android && Android.close) Android.close(); else location.reload(); };
+if (window.Android && Android.startFloat) {
+  $('floatbox').style.display = 'block';
+  $('flon').onclick = () => Android.startFloat();
+  $('floff').onclick = () => Android.stopFloat();
+}
 $('view').addEventListener('input', saveSettings);
 $('mode').addEventListener('input', () => { saveSettings(); startSim(); });
 $('lattice').addEventListener('click', () => {      // perfect, evenly spaced lattice (no jitter), then let gravity act
@@ -1096,6 +1144,7 @@ $('lattice').addEventListener('click', () => {      // perfect, evenly spaced la
   saveSettings(); startSim(0); $('panel').style.display = 'none';
 });
 $('color').addEventListener('input', saveSettings);
+$('ccol').addEventListener('input', saveSettings);
 $('bg').addEventListener('change', () => {
   saveSettings();
   if ($('bg').value === 'mine' && !localStorage.getItem('mw5bg')) $('bgfile').click();
@@ -1160,6 +1209,14 @@ const WATER = {
   emerald: { a: [16, 2.2, 4.0], s: [0.004, 0.09, 0.075] },  // tropical lagoon
   clear:   { a: [2.0, 0.5, 0.3], s: [0.000, 0.012, 0.020] },  // a glass of water
 };
+// more colours: from the colour the water should look (sRGB hex), work out what it absorbs and scatters
+function waterFrom(hex, strength = 1) {
+  const c = [1, 3, 5].map(i => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2));
+  return { a: c.map(v => -Math.log(Math.max(0.015, v)) * 5.5 * strength + 0.3), s: c.map(v => v * 0.09) };
+}
+Object.assign(WATER, { lagoon: waterFrom('#18c6c9'), mint: waterFrom('#7fe8c0', 0.8), lime: waterFrom('#9be22d'), violet: waterFrom('#8a4fe0'),
+  pink: waterFrom('#f27ab8', 0.9), red: waterFrom('#d8203a'), amber: waterFrom('#ff9a1f'), gold: waterFrom('#f2c230'), ink: { a: [30, 28, 24], s: [0.004, 0.006, 0.01] } });
+function waterColour() { return $('color').value === 'custom' ? waterFrom($('ccol').value) : (WATER[$('color').value] || WATER.sea); }
 const PHOTOS = {                                   // free photos (Unsplash licence), loaded on the phone
   beach: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=1280&q=80&fm=jpg&fit=max',
   lake: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1280&q=80&fm=jpg&fit=max',
@@ -1281,7 +1338,7 @@ void main() {
   gl.useProgram(dropProg);
   gl.uniform3f(DRU.uBox, W, H, D); gl.uniform1f(DRU.uEye, EYE); gl.uniform1f(DRU.uSize, 2 / H * canvas.height);
   gl.uniform3fv(DRU.uLight, L);
-  const wc = WATER[$('color').value] || WATER.sea;
+  const wc = waterColour();
   gl.uniform3f(DRU.uTint, Math.exp(-wc.a[0] * 0.05) * 0.6, Math.exp(-wc.a[1] * 0.05) * 0.75, Math.exp(-wc.a[2] * 0.05) * 0.85);
   const va = gl.createVertexArray(); gl.bindVertexArray(va);
   gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf); gl.bufferData(gl.ARRAY_BUFFER, dr.pos.subarray(0, dr.n * 4), gl.DYNAMIC_DRAW);
@@ -1318,7 +1375,7 @@ function draw(up) {
     const bA = W / H, iA = bgAspect || 1, z = 0.8;
     gl.uniform2f(U.uBgScale, (iA > bA ? bA / iA : 1) * z, (iA > bA ? 1 : iA / bA) * z);
   }
-  const wc = WATER[$('color').value] || WATER.sea;
+  const wc = waterColour();
   gl.uniform3fv(U.ABSORB, wc.a); gl.uniform3fv(U.SCATTER, wc.s);
   gl.uniform1i(U.uF, 0);
   gl.uniform3f(U.uBox, W, H, D);
@@ -1333,13 +1390,13 @@ function draw(up) {
   gl.uniform4f(U.uDuck, duck.p[0], duck.p[1], duck.p[2], duckOn ? DUCK_S : 0);
   gl.uniformMatrix3fv(U.uDR, false, duck.M);
   {                                                // acceleration arrow, shooting out of a dot in the middle of the box
-    const a = accLin, m = len(a), u = m > 1e-6 ? [a[0] / m, a[1] / m, a[2] / m] : [1, 0, 0];
+    const a = accOpt.rev ? accLin.map(v => -v) : accLin, m = len(a), u = m > 1e-6 ? [a[0] / m, a[1] / m, a[2] / m] : [1, 0, 0];
     // length grows quickly at first so small pushes show too: 0.5 m/s² ≈ 9%, 2 m/s² ≈ 26%, then up to the box wall
     let Lm = m < 0.08 ? 0 : 0.45 * (1 - Math.exp(-(m - 0.08) / 2.2));
     const o = [0, 0, -D / 2], lim = [W / 2 * 0.9, H / 2 * 0.9, D / 2 * 0.95];
     for (let k = 0; k < 3; k++) if (Math.abs(u[k]) > 1e-6) Lm = Math.min(Lm, lim[k] / Math.abs(u[k]));
     gl.uniform4f(U.uAcc, u[0] * Lm, u[1] * Lm, u[2] * Lm, $('arrow').checked ? 1 : 0);
-    gl.uniform3f(U.uAO, o[0], o[1], o[2]);
+    gl.uniform3f(U.uAO, o[0], o[1], o[2]); gl.uniform1f(U.uAccHot, Math.min(1, m / 4));
   }
   gl.bindVertexArray(vao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1552,6 +1609,17 @@ const NET = (() => {
       out.push(box.c[0] + s * fr.e1[0] + t * fr.e2[0] + e * fr.up[0], box.c[1] + s * fr.e1[1] + t * fr.e2[1] + e * fr.up[1], box.c[2] + s * fr.e1[2] + t * fr.e2[2] + e * fr.up[2]); }
     return out;
   }
+  // a finger moving through the water drags it along (adds flow around the touch)
+  function stir(pt, vel) {
+    if (!fr) return;
+    const p = [pt[0] - box.c[0], pt[1] - box.c[1], pt[2] - box.c[2]], s0 = dot3(p, fr.e1), t0 = dot3(p, fr.e2), r = 0.045;
+    const u1 = dot3(vel, fr.e1), u2 = dot3(vel, fr.e2);
+    for (let i = 0; i < NN; i++) {
+      const q2 = (sOf(fr, i) - s0) ** 2 + (tOf(fr, i) - t0) ** 2; if (q2 > 4 * r * r) continue;
+      const w = Math.exp(-q2 / (r * r)) * 1.5, dep = Math.min(d[i], DCAP);
+      qx[i] += dep * u1 * w; qy[i] += dep * u2 * w;
+    }
+  }
   // the water under a box point: surface height and normal, and how fast the water there is flowing
   function sample(p) {
     if (!fr) return null;
@@ -1571,14 +1639,14 @@ const NET = (() => {
              n: norm([fr.up[0] - hs * fr.e1[0] - ht * fr.e2[0], fr.up[1] - hs * fr.e1[1] - ht * fr.e2[1], fr.up[2] - hs * fr.e1[2] - ht * fr.e2[2]]),
              u: [u1 * fr.e1[0] + u2 * fr.e2[0], u1 * fr.e1[1] + u2 * fr.e2[1], u1 * fr.e1[2] + u2 * fr.e2[2]] };
   }
-  return { init, setUp, step, poke, sample, splash, drops, get spawned() { return spawned; }, upload, stats, points, get frame() { return fr; }, get remaps() { return remaps; }, get dims() { return [NX, NY]; } };
+  return { init, setUp, step, poke, stir, sample, splash, drops, get spawned() { return spawned; }, upload, stats, points, get frame() { return fr; }, get remaps() { return remaps; }, get dims() { return [NX, NY]; } };
 })();
 window.__net = NET;
 if (GPU.state) startSim();          // the first start ran before the net existed
 // ---------------- rubber duck ----------------
 // A floating body: buoyancy holds it at the waterline, the water's flow carries it, a weak tether keeps it near
 // the middle, and it rocks to follow the local slope of the surface.
-const DUCK_S = 0.128;                            // size (box units per duck unit)
+const DUCK_S = 0.15;                            // size (box units per duck unit)
 var duck = { p: [0, 0, -0.14], v: [0, 0, 0], u: [0, 1, 0], w: [0, 0, 0], t: 0, M: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), ok: false };
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -1610,12 +1678,13 @@ function duckStep(dt, g) {
   const z = S.h - S.hp;                         // how far the duck's centre is below the water surface
   const ks = DUCK_S / 0.042, gate = Math.min(1, Math.max(0, (z + 0.075 * ks) / (0.03 * ks)));                        // fully out of the water: no buoyancy
   const fs = gate * Math.max(0, Math.min(3, 0.35 + (z - (-0.003 + bob)) / 0.9));
-  const a = [0, 0, 0], drag = 6 + 10 * Math.min(1, fs / 0.35), dc = [-duck.p[0], -duck.p[1], -D / 2 - duck.p[2]];
+  duck.kick = Math.max(0, (duck.kick || 0) - dt);
+  const a = [0, 0, 0], drag = (6 + 10 * Math.min(1, fs / 0.35)) * (duck.kick > 0 ? 0.25 : 1), dc = [-duck.p[0], -duck.p[1], -D / 2 - duck.p[2]];
   const dcu = dot(dc, gu);
   for (let k = 0; k < 3; k++) {
     a[k] = g[k] + gu[k] * gm * fs / 0.35                    // gravity and buoyancy
       + (gate > 0 ? drag * (S.u[k] - duck.v[k]) : -0.3 * duck.v[k])   // carried by the water
-      + 14 * (dc[k] - dcu * gu[k]) * gate - 3 * (duck.v[k] - dot(duck.v, gu) * gu[k]) * gate;   // tether to the middle (sideways only)
+      + 14 * (duck.kick > 0 ? 0.2 : 1) * (dc[k] - dcu * gu[k]) * gate - 3 * (duck.v[k] - dot(duck.v, gu) * gu[k]) * gate;   // tether to the middle (sideways only)
     duck.v[k] += a[k] * dt; duck.p[k] += duck.v[k] * dt;
   }
   duckAxes(); duckClamp();
@@ -1629,7 +1698,9 @@ function duckStep(dt, g) {
   const wu = dot(duck.w, duck.u); for (let k = 0; k < 3; k++) duck.w[k] -= wu * duck.u[k];
 }
 function duckAxes() {                            // forward / up / side, for the shader
-  const ps = 0.55 + 0.35 * Math.sin(duck.t * 0.21);           // mostly in profile, turned a little toward you, slowly turning
+  duck.yaw = (duck.yaw || 0) + (duck.spin || 0) * frameDt; duck.spin = (duck.spin || 0) * Math.exp(-frameDt * 1.2);
+  duck.yaw = Math.atan2(Math.sin(duck.yaw), Math.cos(duck.yaw)) * Math.exp(-frameDt * 0.12);   // slowly turns back to face you
+  const ps = 0.55 + 0.35 * Math.sin(duck.t * 0.21) + duck.yaw;           // mostly in profile, turned a little toward you, slowly turning
   let f = [Math.cos(ps), 0, Math.sin(ps)], u = duck.u, c = dot(f, u);
   f = [f[0] - c * u[0], f[1] - c * u[1], f[2] - c * u[2]];
   if (len(f) < 0.1) { c = -u[1]; f = [-c * u[0], -1 - c * u[1], -c * u[2]]; }
@@ -1749,7 +1820,145 @@ const VEST = (() => {
   }
   return { update, draw };
 })();
-function drawVest(dt, up) { VEST.update(dt, up); if (vestOpen) VEST.draw(); }
+function drawVest(dt, up) { VEST.update(dt, up); if (screenName === 'vest') VEST.draw(); }
+
+// ---------------- touch ----------------
+function waterHit(ray) {                         // where a touch ray first enters the water (or the middle of the box)
+  for (let t = 0.0; t < 3; t += 0.006) {
+    const p = [ray.o[0] + ray.d[0] * t, ray.o[1] + ray.d[1] * t, ray.o[2] + ray.d[2] * t];
+    if (p[2] < -D) break;
+    const S = NET.sample(p);
+    if (S && S.wet && S.hp <= S.h) return p;
+  }
+  const k = (D * 0.5) / -ray.d[2]; return [ray.o[0] + ray.d[0] * k, ray.o[1] + ray.d[1] * k, -D * 0.5];
+}
+function duckHitRay(ray) {
+  if (!duck.ok || !$('duck').checked) return false;
+  const c = [duck.p[0] + duck.u[0] * 0.35 * DUCK_S, duck.p[1] + duck.u[1] * 0.35 * DUCK_S, duck.p[2] + duck.u[2] * 0.35 * DUCK_S];
+  const oc = [ray.o[0] - c[0], ray.o[1] - c[1], ray.o[2] - c[2]], b = dot(oc, ray.d), h = b * b - dot(oc, oc) + (1.25 * DUCK_S) ** 2;
+  return h > 0;
+}
+function handleTouch(tq, g) {
+  const gm = len(g) || 1, gu = [-g[0] / gm, -g[1] / gm, -g[2] / gm];
+  if (tq.kind === 'down') {
+    if (duckHitRay(tq.ray)) {                    // flick the duck: pushed away from the finger, hopping up and spinning
+      if (drag) drag.duck = true;
+      const dd = tq.ray.d, side = [dd[0] - gu[0] * dot(dd, gu), dd[1] - gu[1] * dot(dd, gu), dd[2] - gu[2] * dot(dd, gu)];
+      const rnd = Math.random() < 0.5 ? -1 : 1;
+      for (let k = 0; k < 3; k++) { duck.v[k] += side[k] * 1.6 + gu[k] * 2.6 + (Math.random() - 0.5) * 0.6; duck.w[k] += (Math.random() - 0.5) * 14; }
+      duck.kick = 0.9; window.__kicks = (window.__kicks || 0) + 1;
+      duck.spin = (duck.spin || 0) + rnd * (2 + Math.random() * 2);
+      NET.poke(waterHit(tq.ray), 0.02);
+      return;
+    }
+    const p = waterHit(tq.ray);
+    if (SPRAY_ON) NET.splash(p, 1.6);
+    NET.poke(p, 0.03);
+  } else if (tq.kind === 'move') {
+    if (drag && drag.duck) return;
+    const a = waterHit(tq.prev), b = waterHit(tq.ray);
+    const v = [(b[0] - a[0]) / tq.dt, (b[1] - a[1]) / tq.dt, (b[2] - a[2]) / tq.dt], m = len(v), cap = 2.5;
+    if (m > cap) for (let k = 0; k < 3; k++) v[k] *= cap / m;
+    NET.stir(b, v); NET.poke(b, 0.004);
+    if (duckHitRay(tq.ray)) for (let k = 0; k < 3; k++) duck.v[k] += v[k] * 0.25;   // brushing past the duck nudges it
+  }
+}
+
+// ---------------- acceleration arrow screen ----------------
+// The phone's acceleration (gravity removed) as a 3D arrow from the origin, with the phone's own axes:
+// X = right, Y = up, Z = out of the screen toward you. Drag to turn the view.
+const ACC = (() => {
+  const cv = $('accc'), cx = cv.getContext('2d');
+  let yaw = -0.55, pit = 0.32, dragA = null, range = 2, trail = [], vS = [0, 0, 0];
+  cv.addEventListener('pointerdown', e => { dragA = { x: e.clientX, y: e.clientY, yaw, pit }; });
+  addEventListener('pointermove', e => { if (!dragA) return; yaw = dragA.yaw + (e.clientX - dragA.x) * 0.008; pit = Math.max(-1.45, Math.min(1.45, dragA.pit + (e.clientY - dragA.y) * 0.008)); });
+  addEventListener('pointerup', () => { dragA = null; });
+  const nice = m => { for (const r of [1, 1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50]) if (m <= r) return r; return 100; };
+  const G0 = [61, 231, 95], R0 = [255, 59, 48];
+  const mixc = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  const col = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+  function draw(dt) {
+    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, w, h);
+    const src = window.__fakeAcc || accLin, sg = accOpt.rev ? -1 : 1;
+    const k0 = Math.min(1, dt / 0.05);
+    for (let k = 0; k < 3; k++) vS[k] += (src[k] * sg - vS[k]) * k0;
+    const v = vS, m = Math.hypot(...v);
+    const target = nice(Math.max(1, m * 1.15));                  // the scale follows the arrow: grows fast, shrinks slowly
+    range += (target - range) * Math.min(1, dt * (target > range ? 8 : 0.6));
+    const fsz = Math.max(13, Math.min(16, w / 27));
+    const top = 96, bot = 120, ox = w / 2, oy = top + (h - top - bot) / 2 + 10, sc = Math.min(w * 0.4, (h - top - bot) * 0.36) / range;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pit), sp = Math.sin(pit);
+    const P = q => {                                 // view: turn around Y (yaw), then tilt (pitch); mild perspective
+      const x = q[0] * cy + q[2] * sy, z0 = -q[0] * sy + q[2] * cy, y = q[1] * cp - z0 * sp, z = q[1] * sp + z0 * cp;
+      const f = 1 / (1 - z / (range * 5));
+      return [ox + x * sc * f, oy - y * sc * f, z, f];
+    };
+    const line = (a, b, c, wd, dash) => { const A = P(a), B = P(b); cx.strokeStyle = c; cx.lineWidth = wd; cx.setLineDash(dash || []); cx.beginPath(); cx.moveTo(A[0], A[1]); cx.lineTo(B[0], B[1]); cx.stroke(); cx.setLineDash([]); };
+    const text = (q, t, c, al = 'center', sz = fsz - 2) => { const A = P(q); cx.fillStyle = c; cx.font = `${sz}px sans-serif`; cx.textAlign = al; cx.fillText(t, A[0], A[1]); };
+    const R = range;
+    // the floor grid (through the origin) and the phone
+    cx.lineCap = 'round';
+    const step = R <= 1 ? 0.25 : R <= 2 ? 0.5 : R <= 6 ? 1 : R <= 10 ? 2 : 5;
+    for (let a = -R; a <= R + 1e-6; a += step) { line([a, 0, -R], [a, 0, R], 'rgba(255,255,255,.07)', 1); line([-R, 0, a], [R, 0, a], 'rgba(255,255,255,.07)', 1); }
+    { const pw = R * 0.42, ph = R * 0.9, pd = R * 0.05, c = [[-pw, -ph, -pd], [pw, -ph, -pd], [pw, ph, -pd], [-pw, ph, -pd]];
+      const front = c.map(q => P([q[0], q[1], pd]));
+      cx.fillStyle = 'rgba(120,180,200,.10)'; cx.beginPath(); front.forEach((q, i) => i ? cx.lineTo(q[0], q[1]) : cx.moveTo(q[0], q[1])); cx.closePath(); cx.fill();
+      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; line([c[i][0], c[i][1], pd], [c[j][0], c[j][1], pd], 'rgba(180,220,235,.35)', 1.2); line(c[i], c[j], 'rgba(180,220,235,.15)', 1); line(c[i], [c[i][0], c[i][1], pd], 'rgba(180,220,235,.15)', 1); }
+      text([0, ph * 0.82, pd], '휴대폰 화면', 'rgba(180,220,235,.55)', 'center', fsz - 4); }
+    // axes
+    if (accOpt.axes) {
+      const ax = [[[1, 0, 0], 'X 오른쪽', '#ff8a8a'], [[0, 1, 0], 'Y 위', '#8affa0'], [[0, 0, 1], 'Z 화면 앞(나)', '#8ac8ff']];
+      for (const [u, name, c] of ax) {
+        line(u.map(q => -q * R), u.map(q => q * R), c, 1.4);
+        const tip = P(u.map(q => q * R)), bk = P(u.map(q => q * R * 0.94));
+        const dx = tip[0] - bk[0], dy = tip[1] - bk[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l, ny = dx / l;
+        cx.fillStyle = c; cx.beginPath(); cx.moveTo(tip[0], tip[1]); cx.lineTo(bk[0] + nx * 5, bk[1] + ny * 5); cx.lineTo(bk[0] - nx * 5, bk[1] - ny * 5); cx.fill();
+        text(u.map(q => q * R * 1.12), name, c, 'center', fsz - 2);
+        if (accOpt.coord) for (let a = -R; a <= R + 1e-6; a += step) { if (Math.abs(a) < 1e-6) continue;
+          const q = u.map(z => z * a), A = P(q); cx.fillStyle = 'rgba(255,255,255,.4)'; cx.beginPath(); cx.arc(A[0], A[1], 1.8, 0, 7); cx.fill();
+          if (Math.abs(Math.abs(a) - R) > 1e-6) text(q.map((z, i) => z + (i === 1 ? -0.06 * R : 0)), (+a.toFixed(1)).toString(), 'rgba(255,255,255,.45)', 'center', fsz - 5); }
+      }
+    }
+    // trail of the tip
+    trail.push(v.slice()); if (trail.length > 45) trail.shift();
+    if (accOpt.trail) trail.forEach((q, i) => { const A = P(q); cx.fillStyle = `rgba(255,200,120,${(i / trail.length) * 0.5})`; cx.beginPath(); cx.arc(A[0], A[1], 2.2 * A[3], 0, 7); cx.fill(); });
+    // dashed guides from the tip down to the floor and to the axes
+    if (accOpt.coord && m > 0.05) {
+      const gc = 'rgba(255,255,255,.35)';
+      line(v, [v[0], 0, v[2]], gc, 1, [4, 4]); line([v[0], 0, v[2]], [v[0], 0, 0], gc, 1, [4, 4]); line([v[0], 0, v[2]], [0, 0, v[2]], gc, 1, [4, 4]);
+    }
+    // the arrow: shoots out of the green dot; the longer it gets, the redder its tip
+    const O = P([0, 0, 0]);
+    cx.fillStyle = col(G0); cx.beginPath(); cx.arc(O[0], O[1], 5, 0, 7); cx.fill();
+    if (m > 0.03) {
+      const T = P(v), hot = Math.min(1, m / 4), tipC = mixc(G0, R0, hot);
+      const dx = T[0] - O[0], dy = T[1] - O[1], l = Math.hypot(dx, dy);
+      const hs = Math.min(16, l * 0.45) * T[3], ux = dx / (l || 1), uy = dy / (l || 1);
+      const gr = cx.createLinearGradient(O[0], O[1], T[0], T[1]); gr.addColorStop(0, col(G0)); gr.addColorStop(1, col(tipC));
+      cx.strokeStyle = gr; cx.lineWidth = 3; cx.beginPath(); cx.moveTo(O[0], O[1]); cx.lineTo(T[0] - ux * hs * 0.8, T[1] - uy * hs * 0.8); cx.stroke();
+      cx.fillStyle = col(tipC); cx.beginPath(); cx.moveTo(T[0], T[1]); cx.lineTo(T[0] - ux * hs - uy * hs * 0.38, T[1] - uy * hs + ux * hs * 0.38); cx.lineTo(T[0] - ux * hs + uy * hs * 0.38, T[1] - uy * hs - ux * hs * 0.38); cx.closePath(); cx.fill();
+      if (accOpt.coord) {
+        const lbl = `(${v[0].toFixed(1)}, ${v[1].toFixed(1)}, ${v[2].toFixed(1)})`;
+        cx.font = `bold ${fsz - 1}px ui-monospace, Menlo, monospace`;
+        const twl = cx.measureText(lbl).width, lx = Math.max(ux >= 0 ? 8 : twl + 8, Math.min(ux >= 0 ? w - twl - 8 : w - 8, T[0] + (ux >= 0 ? 10 : -10))), ly = Math.max(110, Math.min(h - bot - 30, T[1] + (uy >= 0 ? 18 : -10)));
+        cx.font = `bold ${fsz - 1}px ui-monospace, Menlo, monospace`; cx.textAlign = ux >= 0 ? 'left' : 'right';
+        cx.fillStyle = 'rgba(0,0,0,.55)'; const tw = cx.measureText(lbl).width; cx.fillRect(ux >= 0 ? lx - 4 : lx - tw - 4, ly - fsz, tw + 8, fsz + 6);
+        cx.fillStyle = col(tipC); cx.fillText(lbl, lx, ly);
+      }
+    }
+    // text
+    cx.textAlign = 'left'; cx.fillStyle = '#eef6f8'; cx.font = `bold ${fsz + 6}px sans-serif`; cx.fillText('➡️ 가속도', 18, 40);
+    cx.font = `${fsz - 2}px sans-serif`; cx.fillStyle = 'rgba(238,246,248,.6)';
+    cx.fillText(accOpt.rev ? '반대 모드: 몸이 쏠리는 방향 (관성력)' : '휴대폰이 움직이는 방향 (중력 제외)', 18, 62);
+    cx.fillStyle = 'rgba(238,246,248,.85)'; cx.font = `bold ${fsz}px sans-serif`;
+    cx.fillText(`세기 ${m.toFixed(2)} m/s²`, 18, 84);
+    cx.textAlign = 'right'; cx.font = `${fsz - 3}px sans-serif`; cx.fillStyle = 'rgba(238,246,248,.45)';
+    cx.fillText(`눈금 ±${nice(range * 0.999)} m/s² · 끌어서 돌려 보기`, w - 18, h - bot + 10);
+  }
+  return { draw };
+})();
 
 // ---------------- main loop ----------------
 let last = performance.now(), fps = 60, lastSend = performance.now();
@@ -1777,7 +1986,8 @@ function frame(now) {
     if ($('mode').value === 'net') {
       const gm = Math.hypot(...g) || 1;
       NET.setUp([-g[0] / gm, -g[1] / gm, -g[2] / gm]);
-      if (pendingPoke) { const pk = pendingPoke; const tp = [pk.o[0] + pk.d[0] * D * 0.5, pk.o[1] + pk.d[1] * D * 0.5, -D * 0.5]; if (SPRAY_ON) NET.splash(tp, 1.6); NET.poke(tp, 0.03); pendingPoke = null; }
+      for (const tq of touchQ) handleTouch(tq, g);
+      touchQ = [];
       for (let i = 0; i < n * 3; i++) NET.step(SIM_H / 3, g);
       if ($('duck').checked) { if (!duck.ok) duckReset(g); for (let i = 0; i < n * 2; i++) duckStep(SIM_H / 2, g); }
       if ((n > 0 || !haveField) && NET.frame) { GPU.fieldFromNet(NET.upload(), NET.frame); const dr = NET.drops(); GPU.splatDrops(dr.pos, dr.vel, dr.n); haveField = true; }
@@ -1790,7 +2000,8 @@ function frame(now) {
   }
   if (GPU.state && $('showhud').checked && running && now - chk.t > 1000) { chk.t = now; checkWater(simGravity(up)); }
   if (now - simT > 1000) { simPct = 100 * simDone / Math.max(1, simDone + simLag); simDone = simLag = 0; simT = now; }
-  drawVest(dt, up); if (!vestOpen) draw(up);
+  drawVest(dt, up);
+  if (screenName === 'acc') ACC.draw(dt); else if (screenName === 'water') draw(up);
   if ($('showhud').checked && running)
     $('hud').textContent = ($('mode').value === 'net' ? '그물 방식' : `입자 ${np.toLocaleString()}`) + `  격자 ${GPU.state ? GPU.state.nx + '×' + GPU.state.ny + '×' + GPU.state.nz : '-'}  화면 ${fps.toFixed(0)}fps  ${gLock ? '고정' : '센서'}${GPU.floatBlend ? '' : '  (16bit)'}  실시간 ${simPct.toFixed(0)}%` +
       chk.txt + (sensorAlive ? `\nup ${up.map(v => (v / 9.81).toFixed(2)).join(' ')}  좌우 ${(Math.atan2(up[0], up[1]) * 180 / Math.PI).toFixed(1)}°  화면 ${scrAngle()}°\n점선 = 센서가 본 진짜 수평` : '\n센서 없음(데모 모드)');
